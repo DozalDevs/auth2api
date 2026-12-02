@@ -12,9 +12,14 @@ import {
   persistApiKeys,
   persistGoGuard,
 } from "../src/config";
-import { createServer } from "../src/server";
+import { callerTag, createServer } from "../src/server";
 import { buildRegistry } from "../src/providers/registry";
-import { GoGuard, GoGuardConfig, validateGoGuard } from "../src/go-guard/guard";
+import {
+  GoGuard,
+  GoGuardConfig,
+  goAgentOf,
+  validateGoGuard,
+} from "../src/go-guard/guard";
 
 /** A scratch folder that is removed when the test ends. */
 function scratchDir(t: test.TestContext, name: string): string {
@@ -257,4 +262,22 @@ test("counts survive a restart through the counts file", (t) => {
   const second = new GoGuard(cfg(), { now: () => NOW, countsFile });
   assert.equal(second.check("dev", "ci/run").allow, false);
   assert.equal(second.check("dev", "x/go:a1").allow, false);
+});
+
+test("a long caller label keeps its /go:<name>, so the go-ahead still matches", () => {
+  const label =
+    "dev/wt-obs-d-retryleft@ai-employee-obs-d-abigail-pilot-2bc3c6:run/go:wire-replay-record/org:00000000-0000-0000-0000-000000000005";
+  const tag = callerTag(label);
+  assert.ok(tag && tag.length <= 80);
+  assert.equal(goAgentOf(tag), "wire-replay-record");
+  assert.equal(goAgentOf(callerTag(`dev/${"x".repeat(200)}/go:abc`)), "abc");
+});
+
+test("a short caller label is passed through unchanged and a missing one stays missing", () => {
+  assert.equal(
+    callerTag("dev/site-edit-mode@pool/go:c92fd7e"),
+    "dev/site-edit-mode@pool/go:c92fd7e",
+  );
+  assert.equal(callerTag(undefined), undefined);
+  assert.equal(callerTag("a b"), "a_b");
 });
