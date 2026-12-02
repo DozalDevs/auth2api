@@ -60,14 +60,25 @@ import {
   checkLogin,
 } from "./auth/dashboard-login";
 
+const CALLER_TAG_MAX = 80;
+
 /**
  * The caller label a client puts in X-Relay-Caller (environment plus an org, agent or service id,
  * never a secret), kept to one short, plain token so it cannot break or forge a log line.
  */
-function callerTag(header: string | string[] | undefined): string | undefined {
+export function callerTag(
+  header: string | string[] | undefined,
+): string | undefined {
   const raw = Array.isArray(header) ? header[0] : header;
   if (!raw) return undefined;
-  return raw.replace(/[^A-Za-z0-9._:/@=-]/g, "_").slice(0, 80) || undefined;
+  const clean = raw.replace(/[^A-Za-z0-9._:/@=-]/g, "_");
+  if (clean.length <= CALLER_TAG_MAX) return clean || undefined;
+  // A long label (a long worktree or machine name in front) must not lose its /go:<name>, which the
+  // go-ahead guard reads: keep that part whole and cut the rest to fit.
+  const go = clean.match(/\/go:[A-Za-z0-9._-]+/)?.[0];
+  if (!go || go.length >= CALLER_TAG_MAX) return clean.slice(0, CALLER_TAG_MAX);
+  const rest = clean.replace(go, "").slice(0, CALLER_TAG_MAX - go.length);
+  return `${rest}${go}`;
 }
 
 function agoText(ms: number): string {
