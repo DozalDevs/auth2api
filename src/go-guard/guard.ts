@@ -12,6 +12,9 @@
  *   caller label's `/go:<agent>` with no live go-ahead of its own gets that
  *   many requests per UTC day, counted per agent, so a test run needs no
  *   hand-off. Going over refuses only that agent until the next UTC day.
+ *   `agents-daily-total-cap` (required with it) caps all those agents
+ *   together; once it is spent, every budgeted agent is refused until the
+ *   next UTC day. Labels are client-set, so the total is what bounds spend.
  *
  * Caller labels are set by the client, so this stops callers that forget or
  * skip a go-ahead, not one that forges a label. That is why every standing
@@ -113,6 +116,10 @@ export function validateGoGuard(raw: unknown): GoGuardConfig | undefined {
   const goAheads = list(r["go-aheads"], "go-aheads").map((g, i) =>
     validateGoAhead(g, `go-aheads[${i}]`),
   );
+  if ((r["agent-daily-cap"] != null) !== (r["agents-daily-total-cap"] != null))
+    throw new Error(
+      "go-guard.agent-daily-cap and go-guard.agents-daily-total-cap must be set together",
+    );
   return {
     enabled: r.enabled === true,
     "guarded-keys": list(r["guarded-keys"], "guarded-keys").map(String),
@@ -305,8 +312,8 @@ export class GoGuard {
         let total = 0;
         for (const v of this.daily.values()) total += v;
         if (total >= totalCap) {
-          const message = `Agent runs on this shared relay used all ${totalCap} requests they share for today (UTC). It starts over at midnight UTC; ask ${ask} if a run truly needs more.`;
-          this.limitReached(`daily-total:${today}`, message);
+          const message = `"${agent}" was refused: agent runs on this shared relay used all ${totalCap} requests they share for today (UTC). It starts over at midnight UTC; ask ${ask} if a run truly needs more.`;
+          this.limitReached(`daily-total:${agent}:${today}`, message);
           return { allow: false, status: 429, message };
         }
       }

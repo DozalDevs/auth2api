@@ -297,6 +297,7 @@ test("an agent label with no go-ahead of its own runs on the daily budget, count
         { agent: "c92fd7e", until: "2099-01-07T13:00:00Z", cap: 1 },
       ],
       "agent-daily-cap": 2,
+      "agents-daily-total-cap": 100,
     },
     { now: () => now, onLimit: (m) => limits.push(m) },
   );
@@ -335,8 +336,16 @@ test("without agent-daily-cap an unknown agent label is still refused", () => {
     false,
   );
   assert.throws(
-    () => validateGoGuard({ "agent-daily-cap": 0 }),
+    () => validateGoGuard({ "agent-daily-cap": 0, "agents-daily-total-cap": 1 }),
     /agent-daily-cap/,
+  );
+  assert.throws(
+    () => validateGoGuard({ "agent-daily-cap": 5 }),
+    /set together/,
+  );
+  assert.throws(
+    () => validateGoGuard({ "agents-daily-total-cap": 5 }),
+    /set together/,
   );
 });
 
@@ -360,4 +369,24 @@ test("the shared daily total for all agents refuses every budgeted agent once sp
   assert.ok(!v.allow && v.status === 429);
   assert.match(!v.allow ? v.message : "", /share for today/);
   assert.equal(g.list()["agents-daily-total-cap"], 3);
+});
+
+test("per-agent daily counts survive a restart", (t) => {
+  const dir = scratchDir(t, "daily-counts");
+  const countsFile = path.join(dir, "counts.json");
+  const config: GoGuardConfig = {
+    enabled: true,
+    "guarded-keys": ["ai-employee-dev"],
+    "ask-whom": "x",
+    standing: [],
+    "go-aheads": [],
+    "agent-daily-cap": 1,
+    "agents-daily-total-cap": 10,
+  };
+  const first = new GoGuard(config, { now: () => NOW, countsFile });
+  assert.equal(first.check("ai-employee-dev", "a/go:one").allow, true);
+  first.saveCounts();
+  const again = new GoGuard(config, { now: () => NOW, countsFile });
+  assert.equal(again.check("ai-employee-dev", "a/go:one").allow, false);
+  assert.deepEqual(again.list()["daily-used-today"], { one: 1 });
 });
