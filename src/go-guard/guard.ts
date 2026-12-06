@@ -1,6 +1,6 @@
 /**
  * The go-ahead guard: on a relay shared by agents, CI and people, calls on a
- * guarded key go through only with a go-ahead. A go-ahead is either
+ * guarded key go through only with a go-ahead. A go-ahead is one of
  *
  * - a live one for one agent run, set by the operator with an admin call
  *   (agent, expiry, request cap), named by the caller label's `/go:<agent>`; or
@@ -118,7 +118,7 @@ export function validateGoGuard(raw: unknown): GoGuardConfig | undefined {
   );
   if ((r["agent-daily-cap"] != null) !== (r["agents-daily-total-cap"] != null))
     throw new Error(
-      "go-guard.agent-daily-cap and go-guard.agents-daily-total-cap must be set together",
+      "go-guard.agent-daily-cap and go-guard.agents-daily-total-cap must be set together: add the missing one (the total is all budgeted agents' requests per UTC day), or remove both",
     );
   return {
     enabled: r.enabled === true,
