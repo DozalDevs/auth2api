@@ -1,12 +1,20 @@
 /**
  * The go-ahead guard: on a relay shared by agents, CI and people, calls on a
- * guarded key go through only with a go-ahead. A go-ahead is either
+ * guarded key go through only with a go-ahead. A go-ahead is one of
  *
  * - a live one for one agent run, set by the operator with an admin call
  *   (agent, expiry, request cap), named by the caller label's `/go:<agent>`; or
  * - a standing one for a known caller (CI, a local dev stack, a system job,
  *   a teammate's own key), matched by key name or caller-label prefix, with a
  *   weekly request cap.
+ *
+ * - a daily one for any other agent run, when `agent-daily-cap` is set: a
+ *   caller label's `/go:<agent>` with no live go-ahead of its own gets that
+ *   many requests per UTC day, counted per agent, so a test run needs no
+ *   hand-off. Going over refuses only that agent until the next UTC day.
+ *   `agents-daily-total-cap` (required with it) caps all those agents
+ *   together; once it is spent, every budgeted agent is refused until the
+ *   next UTC day. Labels are client-set, so the total is what bounds spend.
  *
  * Caller labels are set by the client, so this stops callers that forget or
  * skip a go-ahead, not one that forges a label. That is why every standing
@@ -52,6 +60,10 @@ export interface GoGuardConfig {
   "ask-whom": string;
   standing: StandingGoAhead[];
   "go-aheads": GoAhead[];
+  /** Requests per UTC day for each agent label with no go-ahead of its own; unset means none. */
+  "agent-daily-cap"?: number;
+  /** Requests per UTC day for all those agents together, so many runaway agents at once stay bounded. */
+  "agents-daily-total-cap"?: number;
 }
 
 export type GoGuardVerdict =
@@ -104,6 +116,10 @@ export function validateGoGuard(raw: unknown): GoGuardConfig | undefined {
   const goAheads = list(r["go-aheads"], "go-aheads").map((g, i) =>
     validateGoAhead(g, `go-aheads[${i}]`),
   );
+  if ((r["agent-daily-cap"] != null) !== (r["agents-daily-total-cap"] != null))
+    throw new Error(
+      "go-guard.agent-daily-cap and go-guard.agents-daily-total-cap must be set together: add the missing one (the total is all budgeted agents' requests per UTC day), or remove both",
+    );
   return {
     enabled: r.enabled === true,
     "guarded-keys": list(r["guarded-keys"], "guarded-keys").map(String),
@@ -113,6 +129,15 @@ export function validateGoGuard(raw: unknown): GoGuardConfig | undefined {
         : "the relay's operator",
     standing,
     "go-aheads": goAheads,
+    ...(r["agent-daily-cap"] != null && {
+      "agent-daily-cap": posInt(r["agent-daily-cap"], "agent-daily-cap"),
+    }),
+    ...(r["agents-daily-total-cap"] != null && {
+      "agents-daily-total-cap": posInt(
+        r["agents-daily-total-cap"],
+        "agents-daily-total-cap",
+      ),
+    }),
   };
 }
 
@@ -131,12 +156,16 @@ interface SavedCounts {
   used: Record<string, number>;
   week: string;
   weekly: Record<string, number>;
+  day?: string;
+  daily?: Record<string, number>;
 }
 
 export class GoGuard {
   private used = new Map<string, number>();
   private weekly = new Map<string, number>();
   private week = "";
+  private daily = new Map<string, number>();
+  private day = "";
   private alerted = new Set<string>();
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -162,6 +191,13 @@ export class GoGuard {
       this.used = new Map(Object.entries(saved.used ?? {}));
       this.week = saved.week ?? "";
       this.weekly = new Map(Object.entries(saved.weekly ?? {}));
+      this.day = saved.day ?? "";
+      // A count that is not a number would make the shared total NaN and stop it refusing.
+      this.daily = new Map(
+        Object.entries(saved.daily ?? {}).filter(
+          (e): e is [string, number] => Number.isFinite(e[1]),
+        ),
+      );
     } catch (err) {
       console.error(
         `[go-guard] could not read saved counts from ${file}, starting from zero: ${(err as Error).message}`,
@@ -179,6 +215,8 @@ export class GoGuard {
       used: Object.fromEntries(this.used),
       week: this.week,
       weekly: Object.fromEntries(this.weekly),
+      day: this.day,
+      daily: Object.fromEntries(this.daily),
     };
     try {
       fs.writeFileSync(`${file}.tmp`, JSON.stringify(saved), { mode: 0o600 });
@@ -267,6 +305,34 @@ export class GoGuard {
     if (!this.config["guarded-keys"].includes(keyName))
       return { allow: true, via: "unguarded key" };
 
+    const dailyCap = this.config["agent-daily-cap"];
+    if (agent && dailyCap !== undefined) {
+      const today = new Date(now).toISOString().slice(0, 10);
+      if (today !== this.day) {
+        this.day = today;
+        this.daily.clear();
+      }
+      const totalCap = this.config["agents-daily-total-cap"];
+      if (totalCap !== undefined) {
+        let total = 0;
+        for (const v of this.daily.values()) total += v;
+        if (total >= totalCap) {
+          const message = `"${agent}" was refused: agent runs on this shared relay used all ${totalCap} requests they share for today (UTC). It starts over at midnight UTC; ask ${ask} if a run truly needs more.`;
+          this.limitReached(`daily-total:${agent}:${today}`, message);
+          return { allow: false, status: 429, message };
+        }
+      }
+      const n = this.daily.get(agent) ?? 0;
+      if (n >= dailyCap) {
+        const message = `"${agent}" used its ${dailyCap} requests for today (UTC) on this shared relay. It starts over at midnight UTC; ask ${ask} if this run truly needs more.`;
+        this.limitReached(`daily:${agent}:${today}`, message);
+        return { allow: false, status: 429, message };
+      }
+      this.daily.set(agent, n + 1);
+      this.countChanged();
+      return { allow: true, via: `daily:${agent}` };
+    }
+
     return {
       allow: false,
       status: 403,
@@ -281,6 +347,9 @@ export class GoGuard {
     "guarded-keys": string[];
     "go-aheads": Array<GoAhead & { used: number; live: boolean }>;
     standing: Array<StandingGoAhead & { "used-this-week": number }>;
+    "agent-daily-cap"?: number;
+    "agents-daily-total-cap"?: number;
+    "daily-used-today": Record<string, number>;
   } {
     const now = this.now();
     const thisWeek = weekStart(now) === this.week;
@@ -296,6 +365,16 @@ export class GoGuard {
         ...s,
         "used-this-week": thisWeek ? (this.weekly.get(s.name) ?? 0) : 0,
       })),
+      ...(this.config["agent-daily-cap"] !== undefined && {
+        "agent-daily-cap": this.config["agent-daily-cap"],
+      }),
+      ...(this.config["agents-daily-total-cap"] !== undefined && {
+        "agents-daily-total-cap": this.config["agents-daily-total-cap"],
+      }),
+      "daily-used-today":
+        new Date(now).toISOString().slice(0, 10) === this.day
+          ? Object.fromEntries(this.daily)
+          : {},
     };
   }
 

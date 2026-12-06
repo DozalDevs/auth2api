@@ -281,3 +281,112 @@ test("a short caller label is passed through unchanged and a missing one stays m
   assert.equal(callerTag(undefined), undefined);
   assert.equal(callerTag("a b"), "a_b");
 });
+
+test("an agent label with no go-ahead of its own runs on the daily budget, counted per agent", () => {
+  let now = NOW;
+  const limits: string[] = [];
+  const g = new GoGuard(
+    {
+      enabled: true,
+      "guarded-keys": ["ai-employee-dev"],
+      "ask-whom": "finicky-cat (8aa4f5f)",
+      standing: [
+        { name: "CI jobs", "caller-prefix": "dev/ci-", "weekly-cap": 100 },
+      ],
+      "go-aheads": [
+        { agent: "c92fd7e", until: "2099-01-07T13:00:00Z", cap: 1 },
+      ],
+      "agent-daily-cap": 2,
+      "agents-daily-total-cap": 100,
+    },
+    { now: () => now, onLimit: (m) => limits.push(m) },
+  );
+  const a = "dev/x@h/go:aaaaaaa/org:5";
+  assert.equal(g.check("ai-employee-dev", a).allow, true);
+  assert.equal(g.check("ai-employee-dev", a).allow, true);
+  const over = g.check("ai-employee-dev", a);
+  assert.ok(!over.allow && over.status === 429);
+  assert.match(!over.allow ? over.message : "", /2 requests for today/);
+  assert.equal(limits.length, 1);
+  // Only that agent is refused.
+  assert.equal(g.check("ai-employee-dev", "dev/y@h/go:bbbbbbb").allow, true);
+  // An operator go-ahead keeps its own cap, never the daily one.
+  assert.equal(g.check("ai-employee-dev", "x/go:c92fd7e").allow, true);
+  assert.equal(g.check("ai-employee-dev", "x/go:c92fd7e").allow, false);
+  // A standing entry matched by prefix is still counted there, not per agent.
+  for (let i = 0; i < 5; i++)
+    assert.equal(
+      g.check("ai-employee-dev", "dev/ci-smoke@9/go:ci-smoke").allow,
+      true,
+    );
+  // A call with no agent label is still refused.
+  assert.equal(g.check("ai-employee-dev", "dev/x@h").allow, false);
+  assert.deepEqual(g.list()["daily-used-today"], {
+    aaaaaaa: 2,
+    bbbbbbb: 1,
+  });
+  // The next UTC day starts over.
+  now = NOW + 24 * 3600 * 1000;
+  assert.equal(g.check("ai-employee-dev", a).allow, true);
+});
+
+test("without agent-daily-cap an unknown agent label is still refused", () => {
+  assert.equal(
+    guard().check("ai-employee-dev", "x/go:nobody").allow,
+    false,
+  );
+  assert.throws(
+    () => validateGoGuard({ "agent-daily-cap": 0, "agents-daily-total-cap": 1 }),
+    /agent-daily-cap/,
+  );
+  assert.throws(
+    () => validateGoGuard({ "agent-daily-cap": 5 }),
+    /set together/,
+  );
+  assert.throws(
+    () => validateGoGuard({ "agents-daily-total-cap": 5 }),
+    /set together/,
+  );
+});
+
+test("the shared daily total for all agents refuses every budgeted agent once spent", () => {
+  const g = new GoGuard(
+    {
+      enabled: true,
+      "guarded-keys": ["ai-employee-dev"],
+      "ask-whom": "x",
+      standing: [],
+      "go-aheads": [],
+      "agent-daily-cap": 5,
+      "agents-daily-total-cap": 3,
+    },
+    { now: () => NOW },
+  );
+  assert.equal(g.check("ai-employee-dev", "a/go:one").allow, true);
+  assert.equal(g.check("ai-employee-dev", "a/go:two").allow, true);
+  assert.equal(g.check("ai-employee-dev", "a/go:three").allow, true);
+  const v = g.check("ai-employee-dev", "a/go:four");
+  assert.ok(!v.allow && v.status === 429);
+  assert.match(!v.allow ? v.message : "", /share for today/);
+  assert.equal(g.list()["agents-daily-total-cap"], 3);
+});
+
+test("per-agent daily counts survive a restart", (t) => {
+  const dir = scratchDir(t, "daily-counts");
+  const countsFile = path.join(dir, "counts.json");
+  const config: GoGuardConfig = {
+    enabled: true,
+    "guarded-keys": ["ai-employee-dev"],
+    "ask-whom": "x",
+    standing: [],
+    "go-aheads": [],
+    "agent-daily-cap": 1,
+    "agents-daily-total-cap": 10,
+  };
+  const first = new GoGuard(config, { now: () => NOW, countsFile });
+  assert.equal(first.check("ai-employee-dev", "a/go:one").allow, true);
+  first.saveCounts();
+  const again = new GoGuard(config, { now: () => NOW, countsFile });
+  assert.equal(again.check("ai-employee-dev", "a/go:one").allow, false);
+  assert.deepEqual(again.list()["daily-used-today"], { one: 1 });
+});
