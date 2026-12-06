@@ -339,3 +339,25 @@ test("without agent-daily-cap an unknown agent label is still refused", () => {
     /agent-daily-cap/,
   );
 });
+
+test("the shared daily total for all agents refuses every budgeted agent once spent", () => {
+  const g = new GoGuard(
+    {
+      enabled: true,
+      "guarded-keys": ["ai-employee-dev"],
+      "ask-whom": "x",
+      standing: [],
+      "go-aheads": [],
+      "agent-daily-cap": 5,
+      "agents-daily-total-cap": 3,
+    },
+    { now: () => NOW },
+  );
+  assert.equal(g.check("ai-employee-dev", "a/go:one").allow, true);
+  assert.equal(g.check("ai-employee-dev", "a/go:two").allow, true);
+  assert.equal(g.check("ai-employee-dev", "a/go:three").allow, true);
+  const v = g.check("ai-employee-dev", "a/go:four");
+  assert.ok(!v.allow && v.status === 429);
+  assert.match(!v.allow ? v.message : "", /share for today/);
+  assert.equal(g.list()["agents-daily-total-cap"], 3);
+});

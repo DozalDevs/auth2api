@@ -59,6 +59,8 @@ export interface GoGuardConfig {
   "go-aheads": GoAhead[];
   /** Requests per UTC day for each agent label with no go-ahead of its own; unset means none. */
   "agent-daily-cap"?: number;
+  /** Requests per UTC day for all those agents together, so many runaway agents at once stay bounded. */
+  "agents-daily-total-cap"?: number;
 }
 
 export type GoGuardVerdict =
@@ -122,6 +124,12 @@ export function validateGoGuard(raw: unknown): GoGuardConfig | undefined {
     "go-aheads": goAheads,
     ...(r["agent-daily-cap"] != null && {
       "agent-daily-cap": posInt(r["agent-daily-cap"], "agent-daily-cap"),
+    }),
+    ...(r["agents-daily-total-cap"] != null && {
+      "agents-daily-total-cap": posInt(
+        r["agents-daily-total-cap"],
+        "agents-daily-total-cap",
+      ),
     }),
   };
 }
@@ -292,6 +300,16 @@ export class GoGuard {
         this.day = today;
         this.daily.clear();
       }
+      const totalCap = this.config["agents-daily-total-cap"];
+      if (totalCap !== undefined) {
+        let total = 0;
+        for (const v of this.daily.values()) total += v;
+        if (total >= totalCap) {
+          const message = `Agent runs on this shared relay used all ${totalCap} requests they share for today (UTC). It starts over at midnight UTC; ask ${ask} if a run truly needs more.`;
+          this.limitReached(`daily-total:${today}`, message);
+          return { allow: false, status: 429, message };
+        }
+      }
       const n = this.daily.get(agent) ?? 0;
       if (n >= dailyCap) {
         const message = `"${agent}" used its ${dailyCap} requests for today (UTC) on this shared relay. It starts over at midnight UTC; ask ${ask} if this run truly needs more.`;
@@ -318,6 +336,7 @@ export class GoGuard {
     "go-aheads": Array<GoAhead & { used: number; live: boolean }>;
     standing: Array<StandingGoAhead & { "used-this-week": number }>;
     "agent-daily-cap"?: number;
+    "agents-daily-total-cap"?: number;
     "daily-used-today": Record<string, number>;
   } {
     const now = this.now();
@@ -336,6 +355,9 @@ export class GoGuard {
       })),
       ...(this.config["agent-daily-cap"] !== undefined && {
         "agent-daily-cap": this.config["agent-daily-cap"],
+      }),
+      ...(this.config["agents-daily-total-cap"] !== undefined && {
+        "agents-daily-total-cap": this.config["agents-daily-total-cap"],
       }),
       "daily-used-today":
         new Date(now).toISOString().slice(0, 10) === this.day
