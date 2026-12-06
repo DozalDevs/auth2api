@@ -192,7 +192,12 @@ export class GoGuard {
       this.week = saved.week ?? "";
       this.weekly = new Map(Object.entries(saved.weekly ?? {}));
       this.day = saved.day ?? "";
-      this.daily = new Map(Object.entries(saved.daily ?? {}));
+      // A count that is not a number would make the shared total NaN and stop it refusing.
+      this.daily = new Map(
+        Object.entries(saved.daily ?? {}).filter(
+          (e): e is [string, number] => Number.isFinite(e[1]),
+        ),
+      );
     } catch (err) {
       console.error(
         `[go-guard] could not read saved counts from ${file}, starting from zero: ${(err as Error).message}`,
