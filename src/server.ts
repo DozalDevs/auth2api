@@ -51,7 +51,13 @@ import { createGoHandler, isGoModel } from "./opencode-go/proxy";
 import { registerGoAdminRoutes } from "./opencode-go/routes";
 import { DASHBOARD_CSP, DASHBOARD_HTML } from "./ui/dashboard";
 import { registerSetupRoutes } from "./setup/routes";
-import { GoGuard, GoGuardConfig, validateGoAhead } from "./go-guard/guard";
+import {
+  GoGuard,
+  GoGuardConfig,
+  goAgentOf,
+  validateGoAhead,
+} from "./go-guard/guard";
+import { testContactRefusal } from "./go-guard/contact-check";
 import {
   LoginThrottle,
   SESSION_COOKIE,
@@ -569,14 +575,11 @@ export function createServer(
   app.delete("/admin/go-guard/go-aheads/:agent", (req, res) => {
     try {
       if (!goGuard?.removeGoAhead(req.params.agent)) {
-        res
-          .status(404)
-          .json({
-            error: {
-              message:
-                "no go-ahead by that name; GET /admin/go-guard lists them",
-            },
-          });
+        res.status(404).json({
+          error: {
+            message: "no go-ahead by that name; GET /admin/go-guard lists them",
+          },
+        });
         return;
       }
       res.json({ removed: req.params.agent });
@@ -700,6 +703,19 @@ export function createServer(
     res.status(verdict.status).json({
       error: { message: verdict.message, type: "go_ahead_required" },
     });
+  });
+
+  // Test runs (a `/go:` caller label) must send masked customer data; see go-guard/contact-check.ts.
+  app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {
+    if (req.method !== "POST") return next();
+    const refusal = testContactRefusal(
+      goAgentOf(callerTag(req.headers["x-relay-caller"])),
+      req.body,
+    );
+    if (!refusal) return next();
+    res
+      .status(422)
+      .json({ error: { message: refusal, type: "unmasked_test_data" } });
   });
 
   // Per-key policy for calls that consume the subscription: model allowlist
