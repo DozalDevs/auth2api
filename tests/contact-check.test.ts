@@ -87,8 +87,11 @@ test("the relay answers 422 to a test request with a real phone number and lets 
     "unmasked_test_data",
   );
 
+  // Agent work passes this check and goes on to the model path, which fails here only because the
+  // test relay has no signed-in account.
   const agentWork = await call("agent/02b836c");
-  const agentBody = (await agentWork.json().catch(() => ({}))) as any;
+  const agentBody = (await agentWork.json()) as any;
   assert.notEqual(agentWork.status, 422);
-  assert.notEqual(agentBody?.error?.type, "unmasked_test_data");
+  assert.notEqual(agentBody.error?.type, "unmasked_test_data");
+  assert.equal(typeof agentBody.error?.message, "string");
 });

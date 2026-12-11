@@ -6,7 +6,8 @@
  * A refusal names the kinds and counts it found, never a value.
  */
 
-const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
+// Bounded lengths keep the scan linear on long prompts.
+const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}\.[\w.]{1,63}/g;
 const PHONE = /\(?\b\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}\b/g;
 const MASKED_PHONE = /^\(?\d{3}\)?[ .-]?555[ .-]?\d{4}$/;
 
@@ -32,5 +33,5 @@ export function testContactRefusal(
   if (!goAgent || body == null) return null;
   const kinds = realContactKinds(JSON.stringify(body));
   if (!kinds.length) return null;
-  return `test request refused: it holds ${kinds.join(" and ")} that look real. Test traffic must be masked first: @example.com emails and 555 phone numbers (the app's test-set privacy check).`;
+  return `test request refused: it holds ${kinds.join(" and ")} that look like real contact details. Replace real emails with @example.com ones and real phone numbers with 555 numbers, then send it again.`;
 }

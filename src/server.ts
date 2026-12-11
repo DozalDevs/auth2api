@@ -713,6 +713,10 @@ export function createServer(
       req.body,
     );
     if (!refusal) return next();
+    // Kinds and counts only, never a value, so the log holds no customer data.
+    console.warn(
+      `[contact-check] refused ${callerTag(req.headers["x-relay-caller"])}: ${refusal}`,
+    );
     res
       .status(422)
       .json({ error: { message: refusal, type: "unmasked_test_data" } });
