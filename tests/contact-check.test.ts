@@ -95,3 +95,13 @@ test("the relay answers 422 to a test request with a real phone number and lets 
   assert.notEqual(agentBody.error?.type, "unmasked_test_data");
   assert.equal(typeof agentBody.error?.message, "string");
 });
+
+test("package versions in install paths are not emails", () => {
+  assert.deepEqual(
+    realContactKinds(
+      "/app/node_modules/.pnpm/@earendil-works+pi-coding-agent@1.5.2_@aws-sdk+credential-provider-node@3.972.101_@smit_40/README.md and zod@4.4.3",
+    ),
+    [],
+  );
+  assert.deepEqual(realContactKinds("write to ana@mail.clinic.mx."), ["1 email"]);
+});
