@@ -173,6 +173,10 @@ export function createServer(
     });
   };
   const alerts = new ReliabilityAlerts(config.notifications?.posthog);
+  if (config["go-guard"]?.enabled && !config.notifications?.posthog)
+    console.error(
+      "[alert] notifications.posthog is not set: relay limit alerts will only be written here, not raised in PostHog",
+    );
   const goGuard = config["go-guard"]
     ? new GoGuard(config["go-guard"], {
         persist: opts.persistGoGuard,
