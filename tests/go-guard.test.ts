@@ -18,6 +18,8 @@ import {
   GoGuard,
   GoGuardConfig,
   goAgentOf,
+  LimitNotice,
+  limitNoticeText,
   validateGoGuard,
 } from "../src/go-guard/guard";
 
@@ -223,7 +225,7 @@ test("the relay refuses a guarded call before it reaches a model, and the admin 
 
 test("hitting a limit tells the operator once per period, and a new week starts the count over", () => {
   let t = Date.parse("2099-01-11T23:00:00Z"); // Sunday
-  const told: string[] = [];
+  const told: LimitNotice[] = [];
   const g = new GoGuard(
     {
       enabled: true,
@@ -284,7 +286,7 @@ test("a short caller label is passed through unchanged and a missing one stays m
 
 test("an agent label with no go-ahead of its own runs on the daily budget, counted per agent", () => {
   let now = NOW;
-  const limits: string[] = [];
+  const limits: LimitNotice[] = [];
   const g = new GoGuard(
     {
       enabled: true,
@@ -308,6 +310,13 @@ test("an agent label with no go-ahead of its own runs on the daily budget, count
   assert.ok(!over.allow && over.status === 429);
   assert.match(!over.allow ? over.message : "", /2 requests for today/);
   assert.equal(limits.length, 1);
+  // The operator's alert names who and which limit, and never tells anyone whom to ask.
+  assert.deepEqual(limits[0], { limit: "agent-daily", who: "aaaaaaa", cap: 2 });
+  assert.equal(
+    limitNoticeText(limits[0]),
+    '"aaaaaaa" used its 2 requests for today (UTC) on the shared relay.',
+  );
+  assert.doesNotMatch(limitNoticeText(limits[0]), /ask|finicky|Victor/);
   // Only that agent is refused.
   assert.equal(g.check("ai-employee-dev", "dev/y@h/go:bbbbbbb").allow, true);
   // An operator go-ahead keeps its own cap, never the daily one.
@@ -331,12 +340,10 @@ test("an agent label with no go-ahead of its own runs on the daily budget, count
 });
 
 test("without agent-daily-cap an unknown agent label is still refused", () => {
-  assert.equal(
-    guard().check("ai-employee-dev", "x/go:nobody").allow,
-    false,
-  );
+  assert.equal(guard().check("ai-employee-dev", "x/go:nobody").allow, false);
   assert.throws(
-    () => validateGoGuard({ "agent-daily-cap": 0, "agents-daily-total-cap": 1 }),
+    () =>
+      validateGoGuard({ "agent-daily-cap": 0, "agents-daily-total-cap": 1 }),
     /agent-daily-cap/,
   );
   assert.throws(
