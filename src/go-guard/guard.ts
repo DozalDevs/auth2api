@@ -27,10 +27,33 @@
  * Request counts are saved to a small file (`countsFile`) a few seconds after
  * they change and read back at start, so a restart or deploy keeps them. The
  * first refusal for each go-ahead or standing entry in a period calls
- * `onLimit`, which the server sends to the operator's Slack channel.
+ * `onLimit` with a `LimitNotice`, which the server raises as one PostHog
+ * Error Tracking alert (D-5614), never a Slack post.
  */
 
 import fs from "fs";
+
+/** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
+export interface LimitNotice {
+  limit: "go-ahead" | "standing-weekly" | "agent-daily" | "agents-daily-total";
+  /** The agent label or standing entry name the limit belongs to. */
+  who: string;
+  cap: number;
+}
+
+/** One plain line for the alert, naming who and which limit, with no one to ask. */
+export function limitNoticeText(n: LimitNotice): string {
+  switch (n.limit) {
+    case "go-ahead":
+      return `"${n.who}" used all ${n.cap} requests of its go-ahead on the shared relay.`;
+    case "standing-weekly":
+      return `"${n.who}" reached its ${n.cap} requests for this week (UTC) on the shared relay.`;
+    case "agent-daily":
+      return `"${n.who}" used its ${n.cap} requests for today (UTC) on the shared relay.`;
+    case "agents-daily-total":
+      return `Agent runs on the shared relay used all ${n.cap} requests they share for today (UTC); "${n.who}" was the first refused.`;
+  }
+}
 
 export interface GoAhead {
   /** The name in the caller label's `/go:<agent>`. */
@@ -177,7 +200,7 @@ export class GoGuard {
       /** Where request counts are kept across restarts. */
       countsFile?: string;
       /** Told once per go-ahead or standing entry per period when a call is refused for its limit. */
-      onLimit?: (message: string) => void;
+      onLimit?: (notice: LimitNotice) => void;
     } = {},
   ) {
     this.loadCounts();
@@ -194,8 +217,8 @@ export class GoGuard {
       this.day = saved.day ?? "";
       // A count that is not a number would make the shared total NaN and stop it refusing.
       this.daily = new Map(
-        Object.entries(saved.daily ?? {}).filter(
-          (e): e is [string, number] => Number.isFinite(e[1]),
+        Object.entries(saved.daily ?? {}).filter((e): e is [string, number] =>
+          Number.isFinite(e[1]),
         ),
       );
     } catch (err) {
@@ -234,11 +257,11 @@ export class GoGuard {
     this.saveTimer.unref?.();
   }
 
-  private limitReached(id: string, message: string): void {
+  private limitReached(id: string, message: string, notice: LimitNotice): void {
     console.warn(`[go-guard] ${message}`);
     if (this.alerted.has(id)) return;
     this.alerted.add(id);
-    this.opts.onLimit?.(message);
+    this.opts.onLimit?.(notice);
   }
 
   private now(): number {
@@ -269,7 +292,11 @@ export class GoGuard {
         const n = this.used.get(agent) ?? 0;
         if (n >= go.cap) {
           const message = `"${agent}" used all ${go.cap} requests of its go-ahead on this shared relay. Stop here and ask ${ask} for more.`;
-          this.limitReached(`go:${agent}:${go.until}`, message);
+          this.limitReached(`go:${agent}:${go.until}`, message, {
+            limit: "go-ahead",
+            who: agent,
+            cap: go.cap,
+          });
           return { allow: false, status: 429, message };
         }
         this.used.set(agent, n + 1);
@@ -294,7 +321,11 @@ export class GoGuard {
       const n = this.weekly.get(standing.name) ?? 0;
       if (n >= cap) {
         const message = `"${standing.name}" reached its ${cap} requests for this week on the shared relay. It starts over on Monday (UTC); ask ${ask} if you need more now.`;
-        this.limitReached(`standing:${standing.name}:${wk}`, message);
+        this.limitReached(`standing:${standing.name}:${wk}`, message, {
+          limit: "standing-weekly",
+          who: standing.name,
+          cap,
+        });
         return { allow: false, status: 429, message };
       }
       this.weekly.set(standing.name, n + 1);
@@ -318,14 +349,22 @@ export class GoGuard {
         for (const v of this.daily.values()) total += v;
         if (total >= totalCap) {
           const message = `"${agent}" was refused: agent runs on this shared relay used all ${totalCap} requests they share for today (UTC). It starts over at midnight UTC; ask ${ask} if a run truly needs more.`;
-          this.limitReached(`daily-total:${agent}:${today}`, message);
+          this.limitReached(`daily-total:${agent}:${today}`, message, {
+            limit: "agents-daily-total",
+            who: agent,
+            cap: totalCap,
+          });
           return { allow: false, status: 429, message };
         }
       }
       const n = this.daily.get(agent) ?? 0;
       if (n >= dailyCap) {
         const message = `"${agent}" used its ${dailyCap} requests for today (UTC) on this shared relay. It starts over at midnight UTC; ask ${ask} if this run truly needs more.`;
-        this.limitReached(`daily:${agent}:${today}`, message);
+        this.limitReached(`daily:${agent}:${today}`, message, {
+          limit: "agent-daily",
+          who: agent,
+          cap: dailyCap,
+        });
         return { allow: false, status: 429, message };
       }
       this.daily.set(agent, n + 1);

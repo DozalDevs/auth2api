@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "js-yaml";
 import { PASSWORD_HASH_RE } from "./auth/password";
+import { PostHogAlertConfig } from "./notify/reliability-alert";
 
 /**
  * Cloaking configuration for request fingerprinting.
@@ -185,6 +186,8 @@ export interface SlackConfig {
 
 export interface NotificationsConfig {
   slack?: SlackConfig;
+  /** Where alerts go: PostHog Error Tracking, the one alert path (D-5614). */
+  posthog?: PostHogAlertConfig;
 }
 
 export interface Config {
@@ -661,6 +664,27 @@ export function validateNotifications(
       slack["api-base"] = sl["api-base"].replace(/\/+$/, "");
     }
     out.slack = slack;
+  }
+  if (o.posthog !== undefined && o.posthog !== null) {
+    const ph = o.posthog as Record<string, unknown>;
+    if (
+      typeof ph["project-token"] !== "string" ||
+      !ph["project-token"].trim()
+    ) {
+      throw new Error(
+        "notifications.posthog.project-token must be a non-empty string",
+      );
+    }
+    const posthog: PostHogAlertConfig = {
+      "project-token": ph["project-token"].trim(),
+    };
+    if (ph.host !== undefined) {
+      if (typeof ph.host !== "string" || !/^https?:\/\//.test(ph.host)) {
+        throw new Error("notifications.posthog.host must be an http(s) URL");
+      }
+      posthog.host = ph.host.replace(/\/+$/, "");
+    }
+    out.posthog = posthog;
   }
   return out;
 }

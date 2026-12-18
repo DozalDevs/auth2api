@@ -41,6 +41,7 @@ import {
 } from "./members/routes";
 import { SetupCodeStore } from "./members/setup-codes";
 import { SlackNotifier } from "./notify/slack";
+import { ReliabilityAlerts } from "./notify/reliability-alert";
 import { defaultImageModel, registerImageRoutes } from "./images/routes";
 import { ACCOUNT_CSP, ACCOUNT_HTML } from "./ui/account";
 import { ModelCatalog } from "./models/catalog";
@@ -56,6 +57,7 @@ import {
   GoGuardConfig,
   goAgentOf,
   validateGoAhead,
+  limitNoticeText,
 } from "./go-guard/guard";
 import { testContactRefusal } from "./go-guard/contact-check";
 import {
@@ -170,6 +172,7 @@ export function createServer(
       reviewUrl: publicUrl ? `${publicUrl}/admin/ui?tab=requests` : undefined,
     });
   };
+  const alerts = new ReliabilityAlerts(config.notifications?.posthog);
   const goGuard = config["go-guard"]
     ? new GoGuard(config["go-guard"], {
         persist: opts.persistGoGuard,
@@ -178,8 +181,13 @@ export function createServer(
           resolveAuthDir(config["auth-dir"]),
           "go-guard-counts.json",
         ),
-        onLimit: (message) =>
-          void notifier?.post(`Shared relay limit reached: ${message}`),
+        // One alert per limit per period, to PostHog Error Tracking (D-5614), never Slack.
+        onLimit: (notice) =>
+          void alerts.capture(
+            "relay_go_guard_limit_reached",
+            limitNoticeText(notice),
+            { limit: notice.limit, who: notice.who, cap: notice.cap },
+          ),
       })
     : undefined;
   const goPool = new GoKeyPool(config["opencode-go"]?.keys ?? []);
