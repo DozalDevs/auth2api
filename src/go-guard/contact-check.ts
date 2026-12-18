@@ -6,8 +6,10 @@
  * A refusal names the kinds and counts it found, never a value.
  */
 
-// Bounded lengths keep the scan linear on long prompts.
-const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}\.[\w.]{1,63}/g;
+// Bounded lengths keep the scan linear on long prompts. The domain must end in a letters-only top-level
+// label: a package path such as `credential-provider-node@3.972.101_` is a version, not an address, and
+// every test run's prompt carried six of them, so the relay refused every hire-chat check (D-7265).
+const EMAIL = /[\w.+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}\b/g;
 const PHONE = /\(?\b\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}\b/g;
 const MASKED_PHONE = /^\(?\d{3}\)?[ .-]?555[ .-]?\d{4}$/;
 
