@@ -104,3 +104,71 @@ test("streaming records time to the first upstream byte", async () => {
   assert.equal(typeof stats.ttfbMs, "number");
   assert.ok(stats.ttfbMs >= 1000);
 });
+
+test("the timing fields reach the stats row on disk, and unset ones are left out", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { StatsRecorder, statsTimingFields } =
+    await import("../src/stats/recorder");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auth2api-timing-"));
+  const recorder = new StatsRecorder();
+  recorder.start(dir);
+  const base = {
+    apiKeyHash: "h",
+    ip: "1.1.1.1",
+    ua: "u",
+    endpoint: "POST /v1/chat/completions",
+    model: "m",
+    provider: "codex" as const,
+    accountEmail: "a@b.c",
+    status: "success" as const,
+    failureKind: null,
+    statusCode: 200,
+    latencyMs: 5,
+    usage: null,
+  };
+  recorder.record({
+    ...base,
+    ...statsTimingFields({
+      convKeyHash: "abc",
+      upstreamRequestId: "req_1",
+      headersMs: 7,
+      ttfbMs: 9,
+    }),
+  });
+  recorder.record({ ...base, ...statsTimingFields({}) });
+  await recorder.stop();
+  const rows = fs
+    .readFileSync(path.join(dir, "stats.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.deepEqual(
+    [
+      rows[0].convKeyHash,
+      rows[0].upstreamRequestId,
+      rows[0].headersMs,
+      rows[0].ttfbMs,
+    ],
+    ["abc", "req_1", 7, 9],
+  );
+  for (const k of ["convKeyHash", "upstreamRequestId", "headersMs", "ttfbMs"])
+    assert.equal(k in rows[1], false, k);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("an empty stream records no time-to-first-byte", async () => {
+  const stats: Record<string, any> = { startedAt: Date.now() - 1000 };
+  const resp: any = {
+    locals: { stats },
+    setHeader() {},
+    flushHeaders() {},
+    write() {},
+    end() {},
+    on() {},
+    off() {},
+  };
+  await handleStreamingResponse(new Response(""), resp);
+  assert.equal(stats.ttfbMs, undefined);
+});

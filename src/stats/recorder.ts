@@ -62,6 +62,24 @@ export interface StatsEvent {
   ttfbMs?: number;
 }
 
+/** The timing fields the request path leaves on its per-request stats slot. */
+export interface StatsTimingSlot {
+  convKeyHash?: string;
+  upstreamRequestId?: string;
+  headersMs?: number;
+  ttfbMs?: number;
+}
+
+/** The slot's timing fields as stats-row fields, leaving out what was never set. */
+export function statsTimingFields(slot: StatsTimingSlot): StatsTimingSlot {
+  const out: StatsTimingSlot = {};
+  if (slot.convKeyHash) out.convKeyHash = slot.convKeyHash;
+  if (slot.upstreamRequestId) out.upstreamRequestId = slot.upstreamRequestId;
+  if (slot.headersMs !== undefined) out.headersMs = slot.headersMs;
+  if (slot.ttfbMs !== undefined) out.ttfbMs = slot.ttfbMs;
+  return out;
+}
+
 /** One caller's totals inside a caller window. */
 export interface CallerWindowRow {
   caller: string;

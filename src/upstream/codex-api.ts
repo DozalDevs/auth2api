@@ -292,24 +292,14 @@ export async function callCodexResponses(
   }
 
   const fetchStartedAt = Date.now();
+  let upstream: Response;
   try {
-    const upstream = await fetch(url, {
+    upstream = await fetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify(outBody),
       signal: withTimeoutSignal(timeoutMs, options.signal),
     });
-    if (statsSlot) {
-      // Last attempt wins: retries overwrite, so the row describes the call
-      // whose answer the caller got.
-      statsSlot.headersMs = Date.now() - fetchStartedAt;
-      const id =
-        upstream.headers.get("x-request-id") ||
-        upstream.headers.get("openai-request-id") ||
-        upstream.headers.get("cf-ray");
-      if (id) statsSlot.upstreamRequestId = id.slice(0, 80);
-    }
-    return upstream;
   } catch (err: any) {
     // undici's "fetch failed" hides the real cause — surface it.
     const cause = err?.cause;
@@ -318,4 +308,15 @@ export async function callCodexResponses(
       : err?.message || String(err);
     throw new Error(`codex upstream fetch failed: ${detail}`);
   }
+  if (statsSlot) {
+    // Last attempt wins: retries overwrite, so the row describes the call
+    // whose answer the caller got.
+    statsSlot.headersMs = Date.now() - fetchStartedAt;
+    const id =
+      upstream.headers.get("x-request-id") ||
+      upstream.headers.get("openai-request-id") ||
+      upstream.headers.get("cf-ray");
+    if (id) statsSlot.upstreamRequestId = id.slice(0, 80);
+  }
+  return upstream;
 }

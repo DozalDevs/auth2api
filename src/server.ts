@@ -12,7 +12,11 @@ import {
   createMessagesHandler,
   createCountTokensHandler,
 } from "./handlers/anthropic";
-import { StatsRecorder } from "./stats/recorder";
+import {
+  StatsRecorder,
+  StatsTimingSlot,
+  statsTimingFields,
+} from "./stats/recorder";
 import { RateLimiter, clientIp } from "./utils/rate-limit";
 import { KeyStore } from "./keys/store";
 import { registerKeyRoutes, utcDay } from "./keys/routes";
@@ -303,7 +307,7 @@ export function createServer(
       if (recorded) return;
       recorded = true;
       const ctx = res.locals.stats as
-        | {
+        | ({
             caller: string | undefined;
             apiKeyHash: string;
             ip: string;
@@ -315,11 +319,7 @@ export function createServer(
             accountEmail: string | null;
             usage: any;
             failureKind: string | null;
-            convKeyHash?: string;
-            upstreamRequestId?: string;
-            headersMs?: number;
-            ttfbMs?: number;
-          }
+          } & StatsTimingSlot)
         | undefined;
       if (!ctx) return;
       const status: "success" | "failure" =
@@ -339,12 +339,7 @@ export function createServer(
         latencyMs: Date.now() - ctx.startedAt,
         usage: ctx.usage,
         ...(ctx.caller ? { caller: ctx.caller } : {}),
-        ...(ctx.convKeyHash ? { convKeyHash: ctx.convKeyHash } : {}),
-        ...(ctx.upstreamRequestId
-          ? { upstreamRequestId: ctx.upstreamRequestId }
-          : {}),
-        ...(ctx.headersMs !== undefined ? { headersMs: ctx.headersMs } : {}),
-        ...(ctx.ttfbMs !== undefined ? { ttfbMs: ctx.ttfbMs } : {}),
+        ...statsTimingFields(ctx),
       });
     };
     res.on("finish", () => recordStats());
