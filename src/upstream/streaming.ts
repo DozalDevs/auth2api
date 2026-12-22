@@ -178,6 +178,15 @@ export async function handleStreamingResponse(
     let finished = false;
     while (!clientDisconnected && !finished) {
       const { done, value } = await reader.read();
+      const slot = (resp.locals as any)?.stats;
+      if (
+        slot &&
+        slot.ttfbMs === undefined &&
+        slot.startedAt &&
+        value?.length
+      ) {
+        slot.ttfbMs = Date.now() - slot.startedAt;
+      }
 
       if (done) {
         buffer += decoder.decode();

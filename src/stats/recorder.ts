@@ -52,6 +52,32 @@ export interface StatsEvent {
   usage: UsageData | null;
   /** Who sent the request, from the client's X-Relay-Caller header; absent on older lines. */
   caller?: string;
+  /** First 16 hex of SHA-256 of the conversation key the upstream saw; absent when none was sent. */
+  convKeyHash?: string;
+  /** The upstream's own request id (x-request-id / cf-ray) for the answered call. */
+  upstreamRequestId?: string;
+  /** ms from the upstream fetch start to its response headers, answered call. */
+  headersMs?: number;
+  /** ms from our request start to the first upstream body byte (streams only). */
+  ttfbMs?: number;
+}
+
+/** The timing fields the request path leaves on its per-request stats slot. */
+export interface StatsTimingSlot {
+  convKeyHash?: string;
+  upstreamRequestId?: string;
+  headersMs?: number;
+  ttfbMs?: number;
+}
+
+/** The slot's timing fields as stats-row fields, leaving out what was never set. */
+export function statsTimingFields(slot: StatsTimingSlot): StatsTimingSlot {
+  const out: StatsTimingSlot = {};
+  if (slot.convKeyHash) out.convKeyHash = slot.convKeyHash;
+  if (slot.upstreamRequestId) out.upstreamRequestId = slot.upstreamRequestId;
+  if (slot.headersMs !== undefined) out.headersMs = slot.headersMs;
+  if (slot.ttfbMs !== undefined) out.ttfbMs = slot.ttfbMs;
+  return out;
 }
 
 /** One caller's totals inside a caller window. */
