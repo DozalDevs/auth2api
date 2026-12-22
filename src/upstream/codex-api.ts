@@ -257,6 +257,10 @@ export async function callCodexResponses(
     ? config.timeouts["stream-messages-ms"]
     : config.timeouts["messages-ms"];
   const headers = buildHeaders(account, stream, config);
+  // Per-request stats slot (seeded in server.ts); absent in unit tests.
+  const statsSlot = (request as any)?.res?.locals?.stats as
+    | Record<string, any>
+    | undefined;
 
   let outBody = body;
   if (isCompact) {
@@ -274,6 +278,12 @@ export async function callCodexResponses(
     // to the same cache, so every turn re-pays for its whole prefix.
     const key = conversationCacheKey(request, body);
     if (key) {
+      if (statsSlot) {
+        statsSlot.convKeyHash = createHash("sha256")
+          .update(key)
+          .digest("hex")
+          .slice(0, 16);
+      }
       outBody = { ...body, prompt_cache_key: key };
       headers["session-id"] = key;
       headers["thread-id"] = key;
@@ -281,13 +291,25 @@ export async function callCodexResponses(
     }
   }
 
+  const fetchStartedAt = Date.now();
   try {
-    return await fetch(url, {
+    const upstream = await fetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify(outBody),
       signal: withTimeoutSignal(timeoutMs, options.signal),
     });
+    if (statsSlot) {
+      // Last attempt wins: retries overwrite, so the row describes the call
+      // whose answer the caller got.
+      statsSlot.headersMs = Date.now() - fetchStartedAt;
+      const id =
+        upstream.headers.get("x-request-id") ||
+        upstream.headers.get("openai-request-id") ||
+        upstream.headers.get("cf-ray");
+      if (id) statsSlot.upstreamRequestId = id.slice(0, 80);
+    }
+    return upstream;
   } catch (err: any) {
     // undici's "fetch failed" hides the real cause — surface it.
     const cause = err?.cause;

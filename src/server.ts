@@ -315,6 +315,10 @@ export function createServer(
             accountEmail: string | null;
             usage: any;
             failureKind: string | null;
+            convKeyHash?: string;
+            upstreamRequestId?: string;
+            headersMs?: number;
+            ttfbMs?: number;
           }
         | undefined;
       if (!ctx) return;
@@ -335,6 +339,12 @@ export function createServer(
         latencyMs: Date.now() - ctx.startedAt,
         usage: ctx.usage,
         ...(ctx.caller ? { caller: ctx.caller } : {}),
+        ...(ctx.convKeyHash ? { convKeyHash: ctx.convKeyHash } : {}),
+        ...(ctx.upstreamRequestId
+          ? { upstreamRequestId: ctx.upstreamRequestId }
+          : {}),
+        ...(ctx.headersMs !== undefined ? { headersMs: ctx.headersMs } : {}),
+        ...(ctx.ttfbMs !== undefined ? { ttfbMs: ctx.ttfbMs } : {}),
       });
     };
     res.on("finish", () => recordStats());
