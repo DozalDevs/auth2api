@@ -222,6 +222,7 @@ async function startServer(): Promise<void> {
   });
 
   process.on("SIGINT", () => {
+    app.locals.saveGoCounts();
     for (const p of registry.all()) {
       p.manager.stopAutoRefresh();
       p.manager.stopStatsLogger();

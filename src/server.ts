@@ -198,6 +198,8 @@ export function createServer(
           ),
       })
     : undefined;
+  // Counts are written a few seconds after a change; a stop writes what is still waiting.
+  app.locals.saveGoCounts = () => goGuard?.saveCounts();
   const goPool = new GoKeyPool(config["opencode-go"]?.keys ?? []);
 
   app.use(express.json({ limit: config["body-limit"] }));

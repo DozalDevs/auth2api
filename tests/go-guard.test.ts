@@ -195,6 +195,10 @@ test("the relay refuses a guarded call before it reaches a model, and the admin 
   const body = (await refused.json()) as any;
   assert.equal(body.error.type, "go_ahead_required");
 
+  // A stop writes the counts at once, without waiting for the delayed write.
+  app.locals.saveGoCounts();
+  assert.ok(fs.existsSync(path.join(dir, "go-guard-counts.json")));
+
   const give = await fetch(`${base}/admin/go-guard/go-aheads`, {
     method: "POST",
     headers: {
