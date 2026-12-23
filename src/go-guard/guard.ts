@@ -39,6 +39,7 @@
  */
 
 import fs from "fs";
+import { isGoModel } from "../opencode-go/proxy";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
@@ -62,6 +63,15 @@ export const WEEK_PERCENT_PER_CALL = 1.3 / 1000;
 
 const DAY_MS = 86_400_000;
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** A count that is not a number would make a total NaN and stop it refusing. */
+function numbersOnly(saved: Record<string, number> | undefined) {
+  return new Map(
+    Object.entries(saved ?? {}).filter((e): e is [string, number] =>
+      Number.isFinite(e[1]),
+    ),
+  );
+}
 
 /** The plan's weekly usage meter, as last read in the background. */
 export interface WeeklyUsage {
@@ -263,18 +273,9 @@ export class GoGuard {
       this.week = saved.week ?? "";
       this.weekly = new Map(Object.entries(saved.weekly ?? {}));
       this.day = saved.day ?? "";
-      // A count that is not a number would make the shared total NaN and stop it refusing.
-      this.daily = new Map(
-        Object.entries(saved.daily ?? {}).filter((e): e is [string, number] =>
-          Number.isFinite(e[1]),
-        ),
-      );
+      this.daily = numbersOnly(saved.daily);
       this.heldSince = saved.heldSince ?? "";
-      this.held = new Map(
-        Object.entries(saved.held ?? {}).filter((e): e is [string, number] =>
-          Number.isFinite(e[1]),
-        ),
-      );
+      this.held = numbersOnly(saved.held);
     } catch (err) {
       console.error(
         `[go-guard] could not read saved counts from ${file}, starting from zero: ${(err as Error).message}`,
@@ -381,7 +382,7 @@ export class GoGuard {
     const ask = this.config["ask-whom"];
 
     // `go/` models are billed to another plan: they neither hold room nor wait for it.
-    const onPlan = !(typeof model === "string" && model.startsWith("go/"));
+    const onPlan = !isGoModel(model);
 
     const agent = goAgentOf(caller);
     let ended: string | undefined;
@@ -443,7 +444,7 @@ export class GoGuard {
 
     const dailyCap = this.config["agent-daily-cap"];
     if (agent && dailyCap !== undefined) {
-      const today = new Date(now).toISOString().slice(0, 10);
+      const today = utcDay(now);
       if (today !== this.day) {
         this.day = today;
         this.daily.clear();
@@ -475,7 +476,7 @@ export class GoGuard {
       const hold = onPlan ? this.holdBack(now) : null;
       if (hold && hold.usedPercent >= hold.line) {
         const line = Math.max(0, Math.floor(hold.line));
-        const message = `"${agent}" was refused: the plan's week is ${hold.usedPercent}% used and agent runs stop at ${line}% for now; the rest is held for production and CI until the reset at ${hold.resetsAt}. Room comes back no earlier than ${new Date(hold.roomAt).toISOString()}: wait until then, do not retry.`;
+        const message = `"${agent}" was refused: the plan's week is ${hold.usedPercent}% used and agent runs stop at ${line}% for now; the rest is held for production and CI until the reset at ${hold.resetsAt}. Room is expected back around ${new Date(hold.roomAt).toISOString()}: wait until then, do not retry.`;
         this.limitReached(`held-back:${hold.resetsAt}`, message, {
           limit: "weekly-held-back",
           who: agent,
@@ -536,9 +537,7 @@ export class GoGuard {
         "agents-daily-total-cap": this.config["agents-daily-total-cap"],
       }),
       "daily-used-today":
-        new Date(now).toISOString().slice(0, 10) === this.day
-          ? Object.fromEntries(this.daily)
-          : {},
+        utcDay(now) === this.day ? Object.fromEntries(this.daily) : {},
       "weekly-hold-back": hold && {
         "used-percent": hold.usedPercent,
         "agents-stop-at-percent": Math.floor(hold.line),

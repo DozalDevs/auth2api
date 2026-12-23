@@ -13,6 +13,7 @@ import {
   persistGoGuard,
 } from "../src/config";
 import { callerTag, createServer } from "../src/server";
+import { saveToken } from "../src/auth/token-storage";
 import { buildRegistry } from "../src/providers/registry";
 import {
   GoGuard,
@@ -21,6 +22,7 @@ import {
   limitAlertName,
   LimitNotice,
   limitNoticeText,
+  WeeklyUsage,
   validateGoGuard,
 } from "../src/go-guard/guard";
 
@@ -416,7 +418,7 @@ test("an ended go-ahead leaves its agent on the daily budget", () => {
 /** A guard that has counted `perDay` production calls on Jan 6, read on Jan 7 noon. */
 function held(
   t: test.TestContext,
-  usage: () => { usedPercent: number; resetsAt: string } | null,
+  usage: () => WeeklyUsage | null,
   told: LimitNotice[] = [],
   perDay = 10_000,
 ) {
@@ -459,7 +461,7 @@ test("budgeted agents stop where the rest of the week is needed by production an
   const v = g.check("dev", "x/go:a", "gpt-5.6-luna");
   assert.ok(!v.allow && v.status === 429);
   // 13% left at 13% a day: room comes back one day before the reset.
-  assert.match(v.message, /no earlier than 2099-01-08T12:00:00\.000Z/);
+  assert.match(v.message, /around 2099-01-08T12:00:00\.000Z/);
   g.check("dev", "x/go:b", "gpt-5.6-luna");
   assert.equal(told.length, 1, "one notice per week");
   assert.equal(
@@ -488,11 +490,10 @@ test("an unknown or out-of-date meter, or no whole day counted, keeps today's ca
   for (const usage of [
     null,
     { usedPercent: 100, resetsAt: "2099-01-07T11:00:00Z" },
-  ])
-    assert.equal(
-      held(t, () => usage).check("dev", "x/go:a", "gpt-5.6-luna").allow,
-      true,
-    );
+  ]) {
+    const v = held(t, () => usage).check("dev", "x/go:a", "gpt-5.6-luna");
+    assert.deepEqual(v, { allow: true, via: "daily:a" });
+  }
   const fresh = new GoGuard(
     {
       enabled: true,
@@ -537,4 +538,81 @@ test("production calls are counted per day and the count survives a restart", (t
   now += 3_600_000 * 13; // Jan 9, 01:00
   const hold = new GoGuard(cfg, opts).list()["weekly-hold-back"];
   assert.equal(hold?.["held-calls-per-day"], 2);
+});
+
+test("the relay holds back from its own stored meter and leaves go/ models alone", async (t) => {
+  const dir = scratchDir(t, "goguard-wired");
+  const KEY = "sk-dev-0123456789abcdef";
+  saveToken(dir, {
+    accessToken: "a",
+    refreshToken: "r",
+    email: "codex@example.com",
+    expiresAt: "2099-12-01T00:00:00.000Z",
+    accountUuid: "acct",
+    provider: "codex",
+  });
+  fs.writeFileSync(
+    path.join(dir, "go-guard-counts.json"),
+    JSON.stringify({ heldSince: "2099-01-05", held: { "2099-01-06": 10_000 } }),
+  );
+  const configPath = path.join(dir, "config.yaml");
+  fs.writeFileSync(
+    configPath,
+    yaml.dump({
+      port: 1,
+      "auth-dir": dir,
+      "api-keys": [{ name: "dev", key: KEY, models: ["*"] }],
+      "go-guard": {
+        enabled: true,
+        "guarded-keys": ["dev"],
+        "agent-daily-cap": 10,
+        "agents-daily-total-cap": 10,
+      },
+    }),
+  );
+  const registry = buildRegistry(dir);
+  const codex = registry.all().find((p) => p.id === "codex")!;
+  codex.manager.load();
+  codex.manager.setUsage(
+    "codex@example.com",
+    {
+      weeklyUsedPercent: 100,
+      weeklyResetsAt: RESET,
+      fiveHourUsedPercent: null,
+      fiveHourResetsAt: null,
+    },
+    "2099-01-07T12:00:00.000Z",
+  );
+  const config: Config = {
+    ...loadConfig(configPath),
+    host: "127.0.0.1",
+    port: 0,
+    stats: { enabled: false },
+  };
+  const app = createServer(config, registry, undefined, { now: () => NOW });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const call = async (model: string) => {
+    const res = await fetch(
+      `http://127.0.0.1:${(server.address() as any).port}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${KEY}`,
+          "content-type": "application/json",
+          "x-relay-caller": "dev/x@h/go:a",
+        },
+        body: JSON.stringify({ model, messages: [] }),
+      },
+    );
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const refused = await call("gpt-5.6-luna");
+  assert.equal(refused.status, 429);
+  assert.match(refused.body.error.message, /held for production and CI/);
+  assert.notEqual(
+    (await call("go/kimi-k3")).body?.error?.type,
+    "go_ahead_required",
+  );
 });
