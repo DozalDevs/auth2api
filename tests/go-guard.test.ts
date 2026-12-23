@@ -18,6 +18,7 @@ import {
   GoGuard,
   GoGuardConfig,
   goAgentOf,
+  limitAlertName,
   LimitNotice,
   limitNoticeText,
   validateGoGuard,
@@ -403,4 +404,29 @@ test("per-agent daily counts survive a restart", (t) => {
   const again = new GoGuard(config, { now: () => NOW, countsFile });
   assert.equal(again.check("ai-employee-dev", "a/go:one").allow, false);
   assert.deepEqual(again.list()["daily-used-today"], { one: 1 });
+});
+
+test("an ended go-ahead leaves its agent on the daily budget", () => {
+  const g = guard({
+    "go-aheads": [{ agent: "old", until: "2099-01-07T11:00:00Z", cap: 9 }],
+    "agent-daily-cap": 2,
+    "agents-daily-total-cap": 10,
+  });
+  const v = g.check("ai-employee-dev", "x/go:old");
+  assert.deepEqual(v, { allow: true, via: "daily:old" });
+  g.check("ai-employee-dev", "x/go:old");
+  const third = g.check("ai-employee-dev", "x/go:old");
+  assert.ok(!third.allow && third.status === 429);
+  assert.match(third.message, /requests for today/);
+});
+
+test("each kind of limit raises its own problem", () => {
+  assert.equal(
+    limitAlertName({ limit: "agent-daily", who: "a", cap: 1 }),
+    "relay_go_guard_limit_reached_agent_daily",
+  );
+  assert.equal(
+    limitAlertName({ limit: "agents-daily-total", who: "a", cap: 1 }),
+    "relay_go_guard_limit_reached_agents_daily_total",
+  );
 });

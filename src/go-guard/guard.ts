@@ -16,6 +16,9 @@
  *   together; once it is spent, every budgeted agent is refused until the
  *   next UTC day. Labels are client-set, so the total is what bounds spend.
  *
+ * A go-ahead that has ended counts for nothing: its agent is back on the daily
+ * budget.
+ *
  * Caller labels are set by the client, so this stops callers that forget or
  * skip a go-ahead, not one that forges a label. That is why every standing
  * entry, production's included, carries a weekly cap: a forged label can at
@@ -39,6 +42,14 @@ export interface LimitNotice {
   /** The agent label or standing entry name the limit belongs to. */
   who: string;
   cap: number;
+}
+
+/**
+ * One PostHog issue per kind of limit, so the first refusal of a new kind opens
+ * its own issue instead of adding to an older one.
+ */
+export function limitAlertName(n: LimitNotice): string {
+  return `relay_go_guard_limit_reached_${n.limit.replace(/-/g, "_")}`;
 }
 
 /** One plain line for the alert, naming who and which limit, with no one to ask. */
@@ -279,16 +290,15 @@ export class GoGuard {
     const ask = this.config["ask-whom"];
 
     const agent = goAgentOf(caller);
+    let ended: string | undefined;
     if (agent) {
       const go = this.config["go-aheads"].find((g) => g.agent === agent);
       if (go) {
         if (Date.parse(go.until) <= now) {
-          return {
-            allow: false,
-            status: 403,
-            message: `The go-ahead for "${agent}" on this shared relay ended at ${go.until}. Ask ${ask} for a new one before sending more.`,
-          };
+          ended = `The go-ahead for "${agent}" on this shared relay ended at ${go.until}. Ask ${ask} for a new one before sending more.`;
         }
+      }
+      if (go && !ended) {
         const n = this.used.get(agent) ?? 0;
         if (n >= go.cap) {
           const message = `"${agent}" used all ${go.cap} requests of its go-ahead on this shared relay. Stop here and ask ${ask} for more.`;
@@ -375,9 +385,11 @@ export class GoGuard {
     return {
       allow: false,
       status: 403,
-      message: agent
-        ? `There is no go-ahead named "${agent}" on this shared relay. Ask ${ask} for one, and send the exact label they give you.`
-        : `This shared relay needs a go-ahead for every agent run, and this call had none (caller "${caller ?? "none"}"). Ask ${ask} for a go-ahead with a request cap, then send it in X-Relay-Caller as /go:<name>.`,
+      message: ended
+        ? ended
+        : agent
+          ? `There is no go-ahead named "${agent}" on this shared relay. Ask ${ask} for one, and send the exact label they give you.`
+          : `This shared relay needs a go-ahead for every agent run, and this call had none (caller "${caller ?? "none"}"). Ask ${ask} for a go-ahead with a request cap, then send it in X-Relay-Caller as /go:<name>.`,
     };
   }
 

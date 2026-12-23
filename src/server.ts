@@ -62,6 +62,7 @@ import {
   goAgentOf,
   validateGoAhead,
   limitNoticeText,
+  limitAlertName,
 } from "./go-guard/guard";
 import { testContactRefusal } from "./go-guard/contact-check";
 import {
@@ -191,11 +192,11 @@ export function createServer(
         ),
         // One alert per limit per period, to PostHog Error Tracking (D-5614), never Slack.
         onLimit: (notice) =>
-          void alerts.capture(
-            "relay_go_guard_limit_reached",
-            limitNoticeText(notice),
-            { limit: notice.limit, who: notice.who, cap: notice.cap },
-          ),
+          void alerts.capture(limitAlertName(notice), limitNoticeText(notice), {
+            limit: notice.limit,
+            who: notice.who,
+            cap: notice.cap,
+          }),
       })
     : undefined;
   // Counts are written a few seconds after a change; a stop writes what is still waiting.
