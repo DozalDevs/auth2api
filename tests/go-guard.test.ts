@@ -18,6 +18,7 @@ import {
   GoGuard,
   GoGuardConfig,
   goAgentOf,
+  limitAlertName,
   LimitNotice,
   limitNoticeText,
   validateGoGuard,
@@ -396,4 +397,144 @@ test("per-agent daily counts survive a restart", (t) => {
   const again = new GoGuard(config, { now: () => NOW, countsFile });
   assert.equal(again.check("ai-employee-dev", "a/go:one").allow, false);
   assert.deepEqual(again.list()["daily-used-today"], { one: 1 });
+});
+
+test("an ended go-ahead leaves its agent on the daily budget", () => {
+  const g = guard({
+    "go-aheads": [{ agent: "old", until: "2099-01-07T11:00:00Z", cap: 9 }],
+    "agent-daily-cap": 2,
+    "agents-daily-total-cap": 10,
+  });
+  const v = g.check("ai-employee-dev", "x/go:old");
+  assert.deepEqual(v, { allow: true, via: "daily:old" });
+  g.check("ai-employee-dev", "x/go:old");
+  const third = g.check("ai-employee-dev", "x/go:old");
+  assert.ok(!third.allow && third.status === 429);
+  assert.match(third.message, /requests for today/);
+});
+
+/** A guard that has counted `perDay` production calls on Jan 6, read on Jan 7 noon. */
+function held(
+  t: test.TestContext,
+  usage: () => { usedPercent: number; resetsAt: string } | null,
+  told: LimitNotice[] = [],
+  perDay = 10_000,
+) {
+  const countsFile = path.join(scratchDir(t, "goguard-held"), "counts.json");
+  fs.writeFileSync(
+    countsFile,
+    JSON.stringify({ heldSince: "2099-01-05", held: { "2099-01-06": perDay } }),
+  );
+  return new GoGuard(
+    {
+      enabled: true,
+      "guarded-keys": ["dev"],
+      "ask-whom": "x",
+      standing: [
+        { name: "platform", "caller-prefix": "prod/", "weekly-cap": 100 },
+        { name: "CI", "caller-prefix": "dev/ci-", "weekly-cap": 100 },
+      ],
+      "go-aheads": [],
+      "agent-daily-cap": 100,
+      "agents-daily-total-cap": 100,
+    },
+    {
+      now: () => NOW,
+      countsFile,
+      weeklyUsage: usage,
+      onLimit: (n) => told.push(n),
+    },
+  );
+}
+
+// Two days to the reset at 10,000 calls a day and 1.3% per 1,000: 26% held, agents stop at 74%.
+const RESET = "2099-01-09T12:00:00.000Z";
+
+test("budgeted agents stop where the rest of the week is needed by production and CI", (t) => {
+  let used = 73;
+  const told: LimitNotice[] = [];
+  const g = held(t, () => ({ usedPercent: used, resetsAt: RESET }), told);
+  assert.equal(g.check("dev", "x/go:a", "gpt-5.6-luna").allow, true);
+  used = 87;
+  const v = g.check("dev", "x/go:a", "gpt-5.6-luna");
+  assert.ok(!v.allow && v.status === 429);
+  // 13% left at 13% a day: room comes back one day before the reset.
+  assert.match(v.message, /no earlier than 2099-01-08T12:00:00\.000Z/);
+  g.check("dev", "x/go:b", "gpt-5.6-luna");
+  assert.equal(told.length, 1, "one notice per week");
+  assert.equal(
+    limitAlertName(told[0]),
+    "relay_go_guard_limit_reached_weekly_held_back",
+  );
+  assert.equal(g.check("dev", "x/go:a", "go/kimi-k3").allow, true);
+  assert.equal(g.list()["daily-used-today"].a, 2, "a refusal costs nothing");
+});
+
+test("production and CI get the same answer whatever the meter says, and never read it", (t) => {
+  const g = held(t, () => {
+    throw new Error("a standing call read the meter");
+  });
+  assert.deepEqual(g.check("dev", "prod/x/org:1", "gpt-5.6-luna"), {
+    allow: true,
+    via: "platform",
+  });
+  assert.deepEqual(g.check("dev", "dev/ci-hire@1/go:ci", "gpt-5.6-luna"), {
+    allow: true,
+    via: "CI",
+  });
+});
+
+test("an unknown or out-of-date meter, or no whole day counted, keeps today's caps", (t) => {
+  for (const usage of [
+    null,
+    { usedPercent: 100, resetsAt: "2099-01-07T11:00:00Z" },
+  ])
+    assert.equal(
+      held(t, () => usage).check("dev", "x/go:a", "gpt-5.6-luna").allow,
+      true,
+    );
+  const fresh = new GoGuard(
+    {
+      enabled: true,
+      "guarded-keys": ["dev"],
+      "ask-whom": "x",
+      standing: [],
+      "go-aheads": [],
+      "agent-daily-cap": 1,
+      "agents-daily-total-cap": 1,
+    },
+    {
+      now: () => NOW,
+      weeklyUsage: () => ({ usedPercent: 99, resetsAt: RESET }),
+    },
+  );
+  assert.equal(fresh.check("dev", "x/go:a").allow, true);
+});
+
+test("production calls are counted per day and the count survives a restart", (t) => {
+  const countsFile = path.join(scratchDir(t, "goguard-day"), "counts.json");
+  let now = NOW;
+  const cfg: GoGuardConfig = {
+    enabled: true,
+    "guarded-keys": [],
+    "ask-whom": "x",
+    standing: [
+      { name: "platform", "caller-prefix": "prod/", "weekly-cap": 100 },
+    ],
+    "go-aheads": [],
+  };
+  const opts = {
+    now: () => now,
+    countsFile,
+    weeklyUsage: () => ({ usedPercent: 10, resetsAt: RESET }),
+  };
+  const first = new GoGuard(cfg, opts);
+  now += 86_400_000; // Jan 8, the first whole day
+  first.check("k", "prod/a", "gpt-5.6-luna");
+  first.check("k", "prod/a", "go/kimi-k3");
+  first.check("k", "prod/a", "gpt-5.6-luna");
+  first.saveCounts();
+  now += 3_600_000 * 13; // Jan 9, 01:00
+  const hold = new GoGuard(cfg, opts).list()["weekly-hold-back"];
+  assert.equal(hold?.["held-calls-per-day"], 2);
 });

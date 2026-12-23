@@ -62,6 +62,8 @@ import {
   goAgentOf,
   validateGoAhead,
   limitNoticeText,
+  limitAlertName,
+  WeeklyUsage,
 } from "./go-guard/guard";
 import { testContactRefusal } from "./go-guard/contact-check";
 import {
@@ -91,6 +93,21 @@ export function callerTag(
   if (!go || go.length >= CALLER_TAG_MAX) return clean.slice(0, CALLER_TAG_MAX);
   const rest = clean.replace(go, "").slice(0, CALLER_TAG_MAX - go.length);
   return `${rest}${go}`;
+}
+
+/** The most-used codex account's stored weekly meter; null when none is known. */
+function codexWeeklyUsage(registry: ProviderRegistry): WeeklyUsage | null {
+  let worst: WeeklyUsage | null = null;
+  for (const p of registry.all()) {
+    if (p.id !== "codex") continue;
+    for (const a of p.manager.getStatuses()) {
+      const { weeklyUsedPercent: usedPercent, weeklyResetsAt: resetsAt } = a;
+      if (usedPercent == null || resetsAt == null) continue;
+      if (!worst || usedPercent > worst.usedPercent)
+        worst = { usedPercent, resetsAt };
+    }
+  }
+  return worst;
 }
 
 function agoText(ms: number): string {
@@ -185,17 +202,18 @@ export function createServer(
     ? new GoGuard(config["go-guard"], {
         persist: opts.persistGoGuard,
         now: opts.now,
+        weeklyUsage: () => codexWeeklyUsage(registry),
         countsFile: path.join(
           resolveAuthDir(config["auth-dir"]),
           "go-guard-counts.json",
         ),
         // One alert per limit per period, to PostHog Error Tracking (D-5614), never Slack.
         onLimit: (notice) =>
-          void alerts.capture(
-            "relay_go_guard_limit_reached",
-            limitNoticeText(notice),
-            { limit: notice.limit, who: notice.who, cap: notice.cap },
-          ),
+          void alerts.capture(limitAlertName(notice), limitNoticeText(notice), {
+            limit: notice.limit,
+            who: notice.who,
+            cap: notice.cap,
+          }),
       })
     : undefined;
   const goPool = new GoKeyPool(config["opencode-go"]?.keys ?? []);
@@ -715,6 +733,7 @@ export function createServer(
     const verdict = goGuard.check(
       entry.name,
       callerTag(req.headers["x-relay-caller"]),
+      req.body?.model,
     );
     if (verdict.allow) return next();
     res.status(verdict.status).json({
