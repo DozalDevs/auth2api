@@ -16,10 +16,6 @@
  *   together; once it is spent, every budgeted agent is refused until the
  *   next UTC day. Labels are client-set, so the total is what bounds spend.
  *
- * Budgeted agent runs also stop short of the plan's weekly limit: the relay
- * holds back what standing callers (production, CI) are measured to need until
- * the weekly reset, and agents use the rest. Standing callers are never
- * refused for this, and an unknown usage meter holds nothing back.
  * A go-ahead that has ended counts for nothing: its agent is back on the daily
  * budget.
  *
@@ -32,64 +28,20 @@
  * unless `go-guard.enabled` is true, so one config switch turns it back off.
  *
  * Request counts are saved to a small file (`countsFile`) a few seconds after
- * they change and read back at start, so a restart or deploy keeps them.
- * `onLimit` is told of a `LimitNotice`, which the server raises as a PostHog
- * Error Tracking alert (D-5614), never a Slack post: once per period for each
- * go-ahead, standing entry or agent limit, and once per reset week, for all
- * budgeted agents together, for the weekly hold-back.
+ * they change and read back at start, so a restart or deploy keeps them. The
+ * first refusal for each go-ahead or standing entry in a period calls
+ * `onLimit` with a `LimitNotice`, which the server raises as one PostHog
+ * Error Tracking alert (D-5614), never a Slack post.
  */
 
 import fs from "fs";
-import { isGoModel } from "../opencode-go/proxy";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
-  limit:
-    | "go-ahead"
-    | "standing-weekly"
-    | "agent-daily"
-    | "agents-daily-total"
-    | "weekly-held-back";
+  limit: "go-ahead" | "standing-weekly" | "agent-daily" | "agents-daily-total";
   /** The agent label or standing entry name the limit belongs to. */
   who: string;
   cap: number;
-}
-
-/**
- * Percent of the ChatGPT plan's week that one call takes. Measured Dec 22: 28%
- * used after 21,275 relay calls since the reset (gpt-5.6-luna almost all). Other
- * use of the same account would make this too high, which holds back more.
- */
-export const WEEK_PERCENT_PER_CALL = 1.3 / 1000;
-
-const DAY_MS = 86_400_000;
-const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-
-/** A time as people here read it, like "Jan 8, 6:00 AM CT". */
-function centralTime(ms: number): string {
-  return `${new Date(ms).toLocaleString("en-US", {
-    timeZone: "America/Chicago",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  })} CT`;
-}
-
-/** A count that is not a number would make a total NaN and stop it refusing. */
-function numbersOnly(saved: Record<string, number> | undefined) {
-  return new Map(
-    Object.entries(saved ?? {}).filter((e): e is [string, number] =>
-      Number.isFinite(e[1]),
-    ),
-  );
-}
-
-/** The plan's weekly usage meter, as last read in the background. */
-export interface WeeklyUsage {
-  usedPercent: number;
-  /** ISO time the weekly window starts over. */
-  resetsAt: string;
 }
 
 /**
@@ -111,8 +63,6 @@ export function limitNoticeText(n: LimitNotice): string {
       return `"${n.who}" used its ${n.cap} requests for today (UTC) on the shared relay.`;
     case "agents-daily-total":
       return `Agent runs on the shared relay used all ${n.cap} requests they share for today (UTC); "${n.who}" was the first refused.`;
-    case "weekly-held-back":
-      return `Agent runs on the shared relay stopped at ${n.cap}% of the plan's weekly allowance so the live product and automatic checks keep the rest; "${n.who}" was the first refused.`;
   }
 }
 
@@ -242,10 +192,6 @@ interface SavedCounts {
   weekly: Record<string, number>;
   day?: string;
   daily?: Record<string, number>;
-  /** Standing callers' plan calls per UTC day, the last 8 days. */
-  held?: Record<string, number>;
-  /** The UTC day this counting began; only later days are whole. */
-  heldSince?: string;
 }
 
 export class GoGuard {
@@ -254,8 +200,6 @@ export class GoGuard {
   private week = "";
   private daily = new Map<string, number>();
   private day = "";
-  private held = new Map<string, number>();
-  private heldSince = "";
   private alerted = new Set<string>();
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -266,14 +210,11 @@ export class GoGuard {
       now?: () => number;
       /** Where request counts are kept across restarts. */
       countsFile?: string;
-      /** Told of a refused limit, once per period (see the header). */
+      /** Told once per go-ahead or standing entry per period when a call is refused for its limit. */
       onLimit?: (notice: LimitNotice) => void;
-      /** Reads the stored meter (no I/O); null when unknown. */
-      weeklyUsage?: () => WeeklyUsage | null;
     } = {},
   ) {
     this.loadCounts();
-    this.heldSince ||= utcDay(this.now());
   }
 
   private loadCounts(): void {
@@ -285,9 +226,12 @@ export class GoGuard {
       this.week = saved.week ?? "";
       this.weekly = new Map(Object.entries(saved.weekly ?? {}));
       this.day = saved.day ?? "";
-      this.daily = numbersOnly(saved.daily);
-      this.heldSince = saved.heldSince ?? "";
-      this.held = numbersOnly(saved.held);
+      // A count that is not a number would make the shared total NaN and stop it refusing.
+      this.daily = new Map(
+        Object.entries(saved.daily ?? {}).filter((e): e is [string, number] =>
+          Number.isFinite(e[1]),
+        ),
+      );
     } catch (err) {
       console.error(
         `[go-guard] could not read saved counts from ${file}, starting from zero: ${(err as Error).message}`,
@@ -307,8 +251,6 @@ export class GoGuard {
       weekly: Object.fromEntries(this.weekly),
       day: this.day,
       daily: Object.fromEntries(this.daily),
-      held: Object.fromEntries(this.held),
-      heldSince: this.heldSince,
     };
     try {
       fs.writeFileSync(`${file}.tmp`, JSON.stringify(saved), { mode: 0o600 });
@@ -337,64 +279,15 @@ export class GoGuard {
     return this.opts.now ? this.opts.now() : Date.now();
   }
 
-  /** Counts one standing caller's plan call towards what is held back. */
-  private countHeld(now: number): void {
-    const today = utcDay(now);
-    this.held.set(today, (this.held.get(today) ?? 0) + 1);
-    const oldest = utcDay(now - 7 * DAY_MS);
-    for (const d of this.held.keys()) if (d < oldest) this.held.delete(d);
-  }
-
-  /** Standing callers' average calls a day over the last 7 whole days; undefined before the first. */
-  private heldPerDay(now: number): number | undefined {
-    let total = 0;
-    let days = 0;
-    for (let i = 1; i <= 7; i++) {
-      const d = utcDay(now - i * DAY_MS);
-      if (d <= this.heldSince) break;
-      total += this.held.get(d) ?? 0;
-      days++;
-    }
-    return days ? total / days : undefined;
-  }
-
-  /**
-   * Where budgeted agents stop this week. Null (nothing held back) when the
-   * meter is unknown or past its reset, or no whole day has been counted.
-   */
-  private holdBack(now: number) {
-    const usage = this.opts.weeklyUsage?.();
-    const perDay = this.heldPerDay(now);
-    if (!usage || perDay === undefined) return null;
-    const reset = Date.parse(usage.resetsAt);
-    if (!(reset > now)) return null;
-    const percentPerDay = perDay * WEEK_PERCENT_PER_CALL;
-    const line = 100 - (percentPerDay * (reset - now)) / DAY_MS;
-    // The held part shrinks as the reset nears; if nothing more were used, the
-    // line would pass today's use at this time.
-    const roomAt =
-      usage.usedPercent < 100 && percentPerDay > 0
-        ? reset - ((100 - usage.usedPercent) / percentPerDay) * DAY_MS
-        : reset;
-    return { ...usage, perDay, line, roomAt: Math.max(now, roomAt) };
-  }
-
   get enabled(): boolean {
     return this.config.enabled;
   }
 
   /** Decides one model call; counts it when allowed. */
-  check(
-    keyName: string,
-    caller: string | undefined,
-    model?: unknown,
-  ): GoGuardVerdict {
+  check(keyName: string, caller: string | undefined): GoGuardVerdict {
     if (!this.config.enabled) return { allow: true, via: "guard off" };
     const now = this.now();
     const ask = this.config["ask-whom"];
-
-    // `go/` models are billed to another plan: they neither hold room nor wait for it.
-    const onPlan = !isGoModel(model);
 
     const agent = goAgentOf(caller);
     let ended: string | undefined;
@@ -446,7 +339,6 @@ export class GoGuard {
         return { allow: false, status: 429, message };
       }
       this.weekly.set(standing.name, n + 1);
-      if (onPlan) this.countHeld(now);
       this.countChanged();
       return { allow: true, via: standing.name };
     }
@@ -456,7 +348,7 @@ export class GoGuard {
 
     const dailyCap = this.config["agent-daily-cap"];
     if (agent && dailyCap !== undefined) {
-      const today = utcDay(now);
+      const today = new Date(now).toISOString().slice(0, 10);
       if (today !== this.day) {
         this.day = today;
         this.daily.clear();
@@ -485,17 +377,6 @@ export class GoGuard {
         });
         return { allow: false, status: 429, message };
       }
-      const hold = onPlan ? this.holdBack(now) : null;
-      if (hold && hold.usedPercent >= hold.line) {
-        const line = Math.max(0, Math.floor(hold.line));
-        const message = `"${agent}" was refused: the plan's week is ${hold.usedPercent}% used and agent runs stop at ${line}% for now; the rest is held for production and CI until the reset on ${centralTime(Date.parse(hold.resetsAt))}. Room is expected back around ${centralTime(hold.roomAt)}: wait until then, do not retry.`;
-        this.limitReached(`held-back:${hold.resetsAt}`, message, {
-          limit: "weekly-held-back",
-          who: agent,
-          cap: line,
-        });
-        return { allow: false, status: 429, message };
-      }
       this.daily.set(agent, n + 1);
       this.countChanged();
       return { allow: true, via: `daily:${agent}` };
@@ -520,16 +401,9 @@ export class GoGuard {
     "agent-daily-cap"?: number;
     "agents-daily-total-cap"?: number;
     "daily-used-today": Record<string, number>;
-    "weekly-hold-back": {
-      "used-percent": number;
-      "agents-stop-at-percent": number;
-      "held-calls-per-day": number;
-      "resets-at": string;
-    } | null;
   } {
     const now = this.now();
     const thisWeek = weekStart(now) === this.week;
-    const hold = this.holdBack(now);
     return {
       enabled: this.config.enabled,
       "guarded-keys": this.config["guarded-keys"],
@@ -549,13 +423,9 @@ export class GoGuard {
         "agents-daily-total-cap": this.config["agents-daily-total-cap"],
       }),
       "daily-used-today":
-        utcDay(now) === this.day ? Object.fromEntries(this.daily) : {},
-      "weekly-hold-back": hold && {
-        "used-percent": hold.usedPercent,
-        "agents-stop-at-percent": Math.floor(hold.line),
-        "held-calls-per-day": Math.round(hold.perDay),
-        "resets-at": hold.resetsAt,
-      },
+        new Date(now).toISOString().slice(0, 10) === this.day
+          ? Object.fromEntries(this.daily)
+          : {},
     };
   }
 

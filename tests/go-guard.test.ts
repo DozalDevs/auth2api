@@ -13,7 +13,6 @@ import {
   persistGoGuard,
 } from "../src/config";
 import { callerTag, createServer } from "../src/server";
-import { saveToken } from "../src/auth/token-storage";
 import { buildRegistry } from "../src/providers/registry";
 import {
   GoGuard,
@@ -22,7 +21,6 @@ import {
   limitAlertName,
   LimitNotice,
   limitNoticeText,
-  WeeklyUsage,
   validateGoGuard,
 } from "../src/go-guard/guard";
 
@@ -415,203 +413,13 @@ test("an ended go-ahead leaves its agent on the daily budget", () => {
   assert.match(third.message, /requests for today/);
 });
 
-/** A guard that has counted `perDay` production calls on Jan 6, read on Jan 7 noon. */
-function held(
-  t: test.TestContext,
-  usage: () => WeeklyUsage | null,
-  told: LimitNotice[] = [],
-  perDay = 10_000,
-) {
-  const countsFile = path.join(scratchDir(t, "goguard-held"), "counts.json");
-  fs.writeFileSync(
-    countsFile,
-    JSON.stringify({ heldSince: "2099-01-05", held: { "2099-01-06": perDay } }),
-  );
-  return new GoGuard(
-    {
-      enabled: true,
-      "guarded-keys": ["dev"],
-      "ask-whom": "x",
-      standing: [
-        { name: "platform", "caller-prefix": "prod/", "weekly-cap": 100 },
-        { name: "CI", "caller-prefix": "dev/ci-", "weekly-cap": 100 },
-      ],
-      "go-aheads": [],
-      "agent-daily-cap": 100,
-      "agents-daily-total-cap": 100,
-    },
-    {
-      now: () => NOW,
-      countsFile,
-      weeklyUsage: usage,
-      onLimit: (n) => told.push(n),
-    },
-  );
-}
-
-// Two days to the reset at 10,000 calls a day and 1.3% per 1,000: 26% held, agents stop at 74%.
-const RESET = "2099-01-09T12:00:00.000Z";
-
-test("budgeted agents stop where the rest of the week is needed by production and CI", (t) => {
-  let used = 73;
-  const told: LimitNotice[] = [];
-  const g = held(t, () => ({ usedPercent: used, resetsAt: RESET }), told);
-  assert.equal(g.check("dev", "x/go:a", "gpt-5.6-luna").allow, true);
-  used = 87;
-  const v = g.check("dev", "x/go:a", "gpt-5.6-luna");
-  assert.ok(!v.allow && v.status === 429);
-  // 13% left at 13% a day: room comes back one day before the reset.
-  assert.match(v.message, /around Jan 8, 6:00 AM CT/);
-  g.check("dev", "x/go:b", "gpt-5.6-luna");
-  assert.equal(told.length, 1, "one notice per week");
+test("each kind of limit raises its own problem", () => {
   assert.equal(
-    limitAlertName(told[0]),
-    "relay_go_guard_limit_reached_weekly_held_back",
+    limitAlertName({ limit: "agent-daily", who: "a", cap: 1 }),
+    "relay_go_guard_limit_reached_agent_daily",
   );
-  assert.equal(g.check("dev", "x/go:a", "go/kimi-k3").allow, true);
-  assert.equal(g.list()["daily-used-today"].a, 2, "a refusal costs nothing");
-});
-
-test("production and CI get the same answer whatever the meter says, and never read it", (t) => {
-  const g = held(t, () => {
-    throw new Error("a standing call read the meter");
-  });
-  assert.deepEqual(g.check("dev", "prod/x/org:1", "gpt-5.6-luna"), {
-    allow: true,
-    via: "platform",
-  });
-  assert.deepEqual(g.check("dev", "dev/ci-hire@1/go:ci", "gpt-5.6-luna"), {
-    allow: true,
-    via: "CI",
-  });
-});
-
-test("an unknown or out-of-date meter, or no whole day counted, keeps today's caps", (t) => {
-  for (const usage of [
-    null,
-    { usedPercent: 100, resetsAt: "2099-01-07T11:00:00Z" },
-  ]) {
-    const v = held(t, () => usage).check("dev", "x/go:a", "gpt-5.6-luna");
-    assert.deepEqual(v, { allow: true, via: "daily:a" });
-  }
-  const fresh = new GoGuard(
-    {
-      enabled: true,
-      "guarded-keys": ["dev"],
-      "ask-whom": "x",
-      standing: [],
-      "go-aheads": [],
-      "agent-daily-cap": 1,
-      "agents-daily-total-cap": 1,
-    },
-    {
-      now: () => NOW,
-      weeklyUsage: () => ({ usedPercent: 99, resetsAt: RESET }),
-    },
+  assert.equal(
+    limitAlertName({ limit: "agents-daily-total", who: "a", cap: 1 }),
+    "relay_go_guard_limit_reached_agents_daily_total",
   );
-  assert.equal(fresh.check("dev", "x/go:a").allow, true);
-});
-
-test("production calls are counted per day and the count survives a restart", (t) => {
-  const countsFile = path.join(scratchDir(t, "goguard-day"), "counts.json");
-  let now = NOW;
-  const cfg: GoGuardConfig = {
-    enabled: true,
-    "guarded-keys": [],
-    "ask-whom": "x",
-    standing: [
-      { name: "platform", "caller-prefix": "prod/", "weekly-cap": 100 },
-    ],
-    "go-aheads": [],
-  };
-  const opts = {
-    now: () => now,
-    countsFile,
-    weeklyUsage: () => ({ usedPercent: 10, resetsAt: RESET }),
-  };
-  const first = new GoGuard(cfg, opts);
-  now += 86_400_000; // Jan 8, the first whole day
-  first.check("k", "prod/a", "gpt-5.6-luna");
-  first.check("k", "prod/a", "go/kimi-k3");
-  first.check("k", "prod/a", "gpt-5.6-luna");
-  first.saveCounts();
-  now += 3_600_000 * 13; // Jan 9, 01:00
-  const hold = new GoGuard(cfg, opts).list()["weekly-hold-back"];
-  assert.equal(hold?.["held-calls-per-day"], 2);
-});
-
-test("the relay holds back from its own stored meter and leaves go/ models alone", async (t) => {
-  const dir = scratchDir(t, "goguard-wired");
-  const KEY = "sk-dev-0123456789abcdef";
-  saveToken(dir, {
-    accessToken: "a",
-    refreshToken: "r",
-    email: "codex@example.com",
-    expiresAt: "2099-12-01T00:00:00.000Z",
-    accountUuid: "acct",
-    provider: "codex",
-  });
-  fs.writeFileSync(
-    path.join(dir, "go-guard-counts.json"),
-    JSON.stringify({ heldSince: "2099-01-05", held: { "2099-01-06": 10_000 } }),
-  );
-  const configPath = path.join(dir, "config.yaml");
-  fs.writeFileSync(
-    configPath,
-    yaml.dump({
-      port: 1,
-      "auth-dir": dir,
-      "api-keys": [{ name: "dev", key: KEY, models: ["*"] }],
-      "go-guard": {
-        enabled: true,
-        "guarded-keys": ["dev"],
-        "agent-daily-cap": 10,
-        "agents-daily-total-cap": 10,
-      },
-    }),
-  );
-  const registry = buildRegistry(dir);
-  const codex = registry.all().find((p) => p.id === "codex")!;
-  codex.manager.load();
-  codex.manager.setUsage(
-    "codex@example.com",
-    {
-      weeklyUsedPercent: 100,
-      weeklyResetsAt: RESET,
-      fiveHourUsedPercent: null,
-      fiveHourResetsAt: null,
-    },
-    "2099-01-07T12:00:00.000Z",
-  );
-  const config: Config = {
-    ...loadConfig(configPath),
-    host: "127.0.0.1",
-    port: 0,
-    stats: { enabled: false },
-  };
-  const app = createServer(config, registry, undefined, { now: () => NOW });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
-  const call = async (model: string) => {
-    const res = await fetch(
-      `http://127.0.0.1:${(server.address() as any).port}/v1/chat/completions`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${KEY}`,
-          "content-type": "application/json",
-          "x-relay-caller": "dev/x@h/go:a",
-        },
-        body: JSON.stringify({ model, messages: [] }),
-      },
-    );
-    return { status: res.status, body: (await res.json()) as any };
-  };
-  const refused = await call("gpt-5.6-luna");
-  assert.equal(refused.status, 429);
-  assert.match(refused.body.error.message, /held for production and CI/);
-  const other = await call("go/kimi-k3");
-  assert.notEqual(other.status, 429);
-  assert.doesNotMatch(JSON.stringify(other.body), /held for production/);
 });
