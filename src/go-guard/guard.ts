@@ -64,6 +64,17 @@ export const WEEK_PERCENT_PER_CALL = 1.3 / 1000;
 const DAY_MS = 86_400_000;
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
+/** A time as people here read it, like "Jan 8, 6:00 AM CT". */
+function centralTime(ms: number): string {
+  return `${new Date(ms).toLocaleString("en-US", {
+    timeZone: "America/Chicago",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })} CT`;
+}
+
 /** A count that is not a number would make a total NaN and stop it refusing. */
 function numbersOnly(saved: Record<string, number> | undefined) {
   return new Map(
@@ -100,7 +111,7 @@ export function limitNoticeText(n: LimitNotice): string {
     case "agents-daily-total":
       return `Agent runs on the shared relay used all ${n.cap} requests they share for today (UTC); "${n.who}" was the first refused.`;
     case "weekly-held-back":
-      return `Agent runs on the shared relay reached ${n.cap}% of the plan's week, and the rest is held for production and CI; "${n.who}" was the first refused.`;
+      return `Agent runs on the shared relay stopped at ${n.cap}% of the plan's weekly allowance so the live product and automatic checks keep the rest; "${n.who}" was the first refused.`;
   }
 }
 
@@ -476,7 +487,7 @@ export class GoGuard {
       const hold = onPlan ? this.holdBack(now) : null;
       if (hold && hold.usedPercent >= hold.line) {
         const line = Math.max(0, Math.floor(hold.line));
-        const message = `"${agent}" was refused: the plan's week is ${hold.usedPercent}% used and agent runs stop at ${line}% for now; the rest is held for production and CI until the reset at ${hold.resetsAt}. Room is expected back around ${new Date(hold.roomAt).toISOString()}: wait until then, do not retry.`;
+        const message = `"${agent}" was refused: the plan's week is ${hold.usedPercent}% used and agent runs stop at ${line}% for now; the rest is held for production and CI until the reset on ${centralTime(Date.parse(hold.resetsAt))}. Room is expected back around ${centralTime(hold.roomAt)}: wait until then, do not retry.`;
         this.limitReached(`held-back:${hold.resetsAt}`, message, {
           limit: "weekly-held-back",
           who: agent,

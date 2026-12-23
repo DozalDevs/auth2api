@@ -461,7 +461,7 @@ test("budgeted agents stop where the rest of the week is needed by production an
   const v = g.check("dev", "x/go:a", "gpt-5.6-luna");
   assert.ok(!v.allow && v.status === 429);
   // 13% left at 13% a day: room comes back one day before the reset.
-  assert.match(v.message, /around 2099-01-08T12:00:00\.000Z/);
+  assert.match(v.message, /around Jan 8, 6:00 AM CT/);
   g.check("dev", "x/go:b", "gpt-5.6-luna");
   assert.equal(told.length, 1, "one notice per week");
   assert.equal(

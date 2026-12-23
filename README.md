@@ -243,6 +243,10 @@ The decoder routes Cursor's chain-of-thought (`reasoning`) bytes to `response.re
 | `POST /admin/reload`             | Reload tokens from disk (API key required)                            |
 | `GET /health`                    | Health check                                                          |
 
+## Go-ahead guard
+
+For a relay shared by agents, CI and people, the `go-guard` config section limits test calls; `src/go-guard/guard.ts` describes each limit. Budgeted agent runs also stop short of the plan's weekly allowance, keeping what production and CI are measured to need until the reset. `GET /admin/go-guard` (admin key) shows that line under `weekly-hold-back`: percent used, percent where agents stop, calls held per day and the reset time. It is `null` while nothing is held back.
+
 ## Docker
 
 ```bash
