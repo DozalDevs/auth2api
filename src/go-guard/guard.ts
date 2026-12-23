@@ -32,10 +32,11 @@
  * unless `go-guard.enabled` is true, so one config switch turns it back off.
  *
  * Request counts are saved to a small file (`countsFile`) a few seconds after
- * they change and read back at start, so a restart or deploy keeps them. The
- * first refusal for each go-ahead or standing entry in a period calls
- * `onLimit` with a `LimitNotice`, which the server raises as one PostHog
- * Error Tracking alert (D-5614), never a Slack post.
+ * they change and read back at start, so a restart or deploy keeps them.
+ * `onLimit` is told of a `LimitNotice`, which the server raises as a PostHog
+ * Error Tracking alert (D-5614), never a Slack post: once per period for each
+ * go-ahead, standing entry or agent limit, and once per reset week, for all
+ * budgeted agents together, for the weekly hold-back.
  */
 
 import fs from "fs";
@@ -265,7 +266,7 @@ export class GoGuard {
       now?: () => number;
       /** Where request counts are kept across restarts. */
       countsFile?: string;
-      /** Told once per go-ahead or standing entry per period when a call is refused for its limit. */
+      /** Told of a refused limit, once per period (see the header). */
       onLimit?: (notice: LimitNotice) => void;
       /** Reads the stored meter (no I/O); null when unknown. */
       weeklyUsage?: () => WeeklyUsage | null;

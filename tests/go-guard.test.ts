@@ -611,8 +611,7 @@ test("the relay holds back from its own stored meter and leaves go/ models alone
   const refused = await call("gpt-5.6-luna");
   assert.equal(refused.status, 429);
   assert.match(refused.body.error.message, /held for production and CI/);
-  assert.notEqual(
-    (await call("go/kimi-k3")).body?.error?.type,
-    "go_ahead_required",
-  );
+  const other = await call("go/kimi-k3");
+  assert.notEqual(other.status, 429);
+  assert.doesNotMatch(JSON.stringify(other.body), /held for production/);
 });
