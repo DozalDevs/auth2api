@@ -221,6 +221,13 @@ test("the relay refuses a guarded call before it reaches a model, and the admin 
     })
   ).json()) as any;
   assert.equal(listed["go-aheads"][0].used, 1);
+
+  // A stop writes the counts at once, without waiting for the delayed write.
+  app.locals.saveGoCounts();
+  const counts = JSON.parse(
+    fs.readFileSync(path.join(dir, "go-guard-counts.json"), "utf8"),
+  );
+  assert.equal(counts.used.c92fd7e, 1);
 });
 
 test("hitting a limit tells the operator once per period, and a new week starts the count over", () => {
