@@ -35,11 +35,7 @@
  */
 
 import fs from "fs";
-import {
-  DEV_HOLD_AT_PERCENT,
-  FiveHourUsage,
-  fiveHourHold,
-} from "./five-hour-hold";
+import { DEV_HOLD_AT_PERCENT, AccountUsage, usageHold } from "./five-hour-hold";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
@@ -66,7 +62,7 @@ export function limitAlertName(n: LimitNotice): string {
 export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
     case "five-hour-hold":
-      return `The ChatGPT account on the shared relay reached ${n.cap}% of its 5-hour limit, so test callers are held until it resets.`;
+      return `The ChatGPT account on the shared relay is close to its 5-hour or weekly limit, so test callers are held until it resets.`;
     case "go-ahead":
       return `"${n.who}" used all ${n.cap} requests of its go-ahead on the shared relay.`;
     case "standing-weekly":
@@ -296,14 +292,14 @@ export class GoGuard {
   }
 
   /**
-   * The refusal for a test caller while the account's 5-hour limit is nearly used (see five-hour-hold.ts), or
+   * The refusal for a test caller while one of the account's limits is nearly used (see five-hour-hold.ts), or
    * null. Raises one alert per limit period.
    */
   held(
     caller: string | undefined,
-    accounts: FiveHourUsage[],
+    accounts: AccountUsage[],
   ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
-    const hold = fiveHourHold(caller, accounts, this.now());
+    const hold = usageHold(caller, accounts, this.now());
     if (!hold) return null;
     this.limitReached(`five-hour-hold:${hold.until}`, hold.message, {
       limit: "five-hour-hold",
