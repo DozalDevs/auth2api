@@ -301,11 +301,15 @@ export class GoGuard {
   ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
     const hold = usageHold(caller, accounts, this.now());
     if (!hold) return null;
-    this.limitReached(`five-hour-hold:${hold.until}`, hold.message, {
-      limit: "five-hour-hold",
-      who: "test callers",
-      cap: DEV_HOLD_AT_PERCENT,
-    });
+    this.limitReached(
+      `five-hour-hold:${hold.line}:${hold.until}`,
+      hold.message,
+      {
+        limit: "five-hour-hold",
+        who: hold.line === CI_HOLD_AT_PERCENT ? "CI jobs" : "agent tests",
+        cap: hold.line,
+      },
+    );
     return {
       message: hold.message,
       retryAt: hold.until,
