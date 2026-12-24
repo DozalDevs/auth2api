@@ -1,0 +1,73 @@
+/**
+ * The last part of the ChatGPT account's limits is kept for Victor's organization (#20615): once the account has used
+ * this much of its 5-hour or weekly limit, agents' own tests (`dev/...`) are refused until that limit resets. CI jobs
+ * hold up pull requests, so they go on to a higher line. Production callers are never refused here.
+ */
+export const DEV_HOLD_AT_PERCENT = 70;
+export const DEV_HOLD_AT_WEEKLY_PERCENT = 80;
+export const CI_HOLD_AT_PERCENT = 95;
+
+/** The labels only the workflows send: the same prefixes as the relay's two standing CI entries. */
+const CI_CALLER_PREFIXES = ["dev/ci-", "dev/dozaldevs-app@vm"];
+
+export function isCiCaller(caller: string): boolean {
+  return CI_CALLER_PREFIXES.some((prefix) => caller.startsWith(prefix));
+}
+
+export interface AccountUsage {
+  fiveHourUsedPercent?: number | null;
+  fiveHourResetsAt?: string | null;
+  weeklyUsedPercent?: number | null;
+  weeklyResetsAt?: string | null;
+}
+
+/*
+ * The label is set by the client, like every caller label the go-ahead guard reads: this stops our own test runs
+ * crowding production out, not a forged label. An account with no usage reading holds nothing, so a failed read
+ * never stops all testing.
+ */
+
+/** When the account is free of both lines again, or null when it is under them now. */
+function heldUntil(
+  account: AccountUsage,
+  now: number,
+  fiveHourLine: number,
+  weeklyLine: number,
+): number | null {
+  const resets = [
+    [account.fiveHourUsedPercent, account.fiveHourResetsAt, fiveHourLine],
+    [account.weeklyUsedPercent, account.weeklyResetsAt, weeklyLine],
+  ] as const;
+  const held = resets
+    .filter(([used, , line]) => (used ?? 0) >= line)
+    .map(([, resetsAt]) => Date.parse(resetsAt ?? ""))
+    .filter((reset) => reset > now);
+  return held.length ? Math.max(...held) : null;
+}
+
+/** The refusal for this caller, or null. Held only while every account is at a line with its reset still ahead. */
+export function usageHold(
+  caller: string | undefined,
+  accounts: AccountUsage[],
+  now: number,
+): { until: string; message: string; line: number } | null {
+  if (!caller?.startsWith("dev/") || accounts.length === 0) return null;
+  const ci = isCiCaller(caller);
+  const line = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
+  const weeklyLine = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_WEEKLY_PERCENT;
+  const resets: number[] = [];
+  for (const account of accounts) {
+    const reset = heldUntil(account, now, line, weeklyLine);
+    if (reset === null) return null;
+    resets.push(reset);
+  }
+  const until = new Date(Math.min(...resets)).toISOString();
+  const full = `The test account is full until ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`;
+  return {
+    until,
+    line,
+    message: ci
+      ? full
+      : `${full} What is left is kept for CI and production: stop here and try again after that.`,
+  };
+}

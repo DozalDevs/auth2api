@@ -35,10 +35,16 @@
  */
 
 import fs from "fs";
+import { CI_HOLD_AT_PERCENT, AccountUsage, usageHold } from "./five-hour-hold";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
-  limit: "go-ahead" | "standing-weekly" | "agent-daily" | "agents-daily-total";
+  limit:
+    | "go-ahead"
+    | "standing-weekly"
+    | "agent-daily"
+    | "agents-daily-total"
+    | "five-hour-hold";
   /** The agent label or standing entry name the limit belongs to. */
   who: string;
   cap: number;
@@ -55,6 +61,8 @@ export function limitAlertName(n: LimitNotice): string {
 /** One plain line for the alert, naming who and which limit, with no one to ask. */
 export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
+    case "five-hour-hold":
+      return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
     case "go-ahead":
       return `"${n.who}" used all ${n.cap} requests of its go-ahead on the shared relay.`;
     case "standing-weekly":
@@ -281,6 +289,34 @@ export class GoGuard {
 
   get enabled(): boolean {
     return this.config.enabled;
+  }
+
+  /**
+   * The refusal for a test caller while one of the account's limits is nearly used (see five-hour-hold.ts), or
+   * null. Raises one alert per limit period.
+   */
+  held(
+    caller: string | undefined,
+    accounts: AccountUsage[],
+  ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
+    const hold = usageHold(caller, accounts, this.now());
+    if (!hold) return null;
+    this.limitReached(
+      `five-hour-hold:${hold.line}:${hold.until}`,
+      hold.message,
+      {
+        limit: "five-hour-hold",
+        who: hold.line === CI_HOLD_AT_PERCENT ? "CI jobs" : "agent tests",
+        cap: hold.line,
+      },
+    );
+    return {
+      message: hold.message,
+      retryAt: hold.until,
+      retryAfterSeconds: Math.ceil(
+        (Date.parse(hold.until) - this.now()) / 1000,
+      ),
+    };
   }
 
   /** Decides one model call; counts it when allowed. */

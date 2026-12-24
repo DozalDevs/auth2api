@@ -710,6 +710,28 @@ export function createServer(
   app.use(["/v1", "/codex", "/backend-api/codex"], statsFinishMiddleware);
   app.use("/v1/images", defaultImageModel(catalog));
 
+  // The rest of the account's 5-hour or weekly limit is kept from test callers; see go-guard/five-hour-hold.ts.
+  // Before the go-ahead guard, so a refused call is not counted against anyone's cap. A 403, which our
+  // app neither retries nor moves to another provider; Retry-After and retry_at say when the hold ends.
+  app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {
+    if (req.method !== "POST" || !goGuard?.enabled) return next();
+    if (isGoModel(req.body?.model)) return next();
+    const codex = registry.all().find((p) => p.id === "codex");
+    const refusal = goGuard.held(
+      callerTag(req.headers["x-relay-caller"]),
+      codex?.manager.getStatuses() ?? [],
+    );
+    if (!refusal) return next();
+    res.set("Retry-After", String(refusal.retryAfterSeconds));
+    res.status(403).json({
+      error: {
+        message: refusal.message,
+        type: "relay_held",
+        retry_at: refusal.retryAt,
+      },
+    });
+  });
+
   // Go-ahead guard: on a shared relay, a guarded key's model calls need a
   // live go-ahead or a standing one (see go-guard/guard.ts).
   app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {
