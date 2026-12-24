@@ -22,13 +22,23 @@ const account = (percent: number, resetsAt = "2099-01-07T14:00:00Z") => ({
 const VICTOR =
   "prod/ai-employees-oregon/org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
 const CI = "dev/ci-hire-in-browser@1";
+const AGENT = "dev/some-worktree@machine";
 
-test("test callers are refused at the line and told until when", () => {
+test("agents are refused at the line and told until when", () => {
   assert.match(
-    usageHold(CI, [account(70)], NOW)?.message ?? "",
-    /full for tests until about 2099-01-07 14:00 UTC/,
+    usageHold(AGENT, [account(70)], NOW)?.message ?? "",
+    /The test account is full until 2099-01-07 14:00 UTC/,
   );
-  assert.equal(usageHold(CI, [account(69)], NOW), null);
+  assert.equal(usageHold(AGENT, [account(69)], NOW), null);
+});
+
+test("CI jobs go on while agents are held, up to their own higher line", () => {
+  assert.equal(usageHold(CI, [account(94)], NOW), null);
+  assert.equal(usageHold("dev/dozaldevs-app@vm1", [account(94)], NOW), null);
+  assert.equal(
+    usageHold(CI, [account(95)], NOW)?.message,
+    "The test account is full until 2099-01-07 14:00 UTC.",
+  );
 });
 
 test("Victor's organization still gets through a full account", () => {
@@ -36,10 +46,13 @@ test("Victor's organization still gets through a full account", () => {
 });
 
 test("a passed reset, a second account with room or no reading holds nothing", () => {
-  assert.equal(usageHold(CI, [account(90, "2099-01-07T11:00:00Z")], NOW), null);
-  assert.equal(usageHold(CI, [account(90), account(10)], NOW), null);
-  assert.equal(usageHold(CI, [], NOW), null);
-  assert.equal(usageHold(CI, [{}], NOW), null);
+  assert.equal(
+    usageHold(AGENT, [account(90, "2099-01-07T11:00:00Z")], NOW),
+    null,
+  );
+  assert.equal(usageHold(AGENT, [account(90), account(10)], NOW), null);
+  assert.equal(usageHold(AGENT, [], NOW), null);
+  assert.equal(usageHold(AGENT, [{}], NOW), null);
 });
 
 test("the relay refuses a test caller on a full account and lets Victor's organization past the hold", async (t) => {
@@ -67,7 +80,7 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   const manager = registry.get("codex").manager;
   manager.getStatuses = () => [
     {
-      fiveHourUsedPercent: 100,
+      fiveHourUsedPercent: 90,
       fiveHourResetsAt: new Date(Date.now() + 3600_000).toISOString(),
     } as ReturnType<typeof manager.getStatuses>[number],
   ];
@@ -96,15 +109,16 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
       body: await res.text(),
     };
   };
-  const held = await call(CI);
+  assert.doesNotMatch((await call(CI)).body, /account is full/);
+  const held = await call(AGENT);
   assert.equal(held.status, 403);
   assert.ok(held.retryAfter > 3500 && held.retryAfter <= 3600);
-  assert.match(held.body, /full for tests until/);
+  assert.match(held.body, /test account is full until/);
   assert.ok(Date.parse(JSON.parse(held.body).error.retry_at) > Date.now());
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
   assert.equal(through.status, 503);
-  assert.doesNotMatch(through.body, /full for tests/);
+  assert.doesNotMatch(through.body, /account is full/);
 });
 
 test("held test callers raise one alert per limit period", () => {
@@ -113,9 +127,9 @@ test("held test callers raise one alert per limit period", () => {
     { enabled: true, "guarded-keys": [], "ask-whom": "nobody" } as never,
     { now: () => NOW, onLimit: (n) => alerts.push(n.limit) },
   );
-  assert.ok(guard.held(CI, [account(90)]));
-  assert.ok(guard.held(CI, [account(95)]));
-  assert.ok(guard.held(CI, [account(95, "2099-01-07T19:00:00Z")]));
+  assert.ok(guard.held(AGENT, [account(90)]));
+  assert.ok(guard.held(AGENT, [account(95)]));
+  assert.ok(guard.held(AGENT, [account(95, "2099-01-07T19:00:00Z")]));
   assert.deepEqual(alerts, ["five-hour-hold", "five-hour-hold"]);
 });
 
@@ -125,7 +139,13 @@ test("a nearly spent week holds test callers until the week resets, not the 5 ho
     weeklyUsedPercent: 91,
     weeklyResetsAt: "2099-01-09T00:00:00Z",
   };
-  assert.equal(usageHold(CI, [week], NOW)?.until, "2099-01-09T00:00:00.000Z");
-  assert.equal(usageHold(CI, [{ ...week, weeklyUsedPercent: 79 }], NOW), null);
+  assert.equal(
+    usageHold(AGENT, [week], NOW)?.until,
+    "2099-01-09T00:00:00.000Z",
+  );
+  assert.equal(
+    usageHold(AGENT, [{ ...week, weeklyUsedPercent: 79 }], NOW),
+    null,
+  );
   assert.equal(usageHold(VICTOR, [week], NOW), null);
 });

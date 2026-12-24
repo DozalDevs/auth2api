@@ -35,7 +35,7 @@
  */
 
 import fs from "fs";
-import { DEV_HOLD_AT_PERCENT, AccountUsage, usageHold } from "./five-hour-hold";
+import { CI_HOLD_AT_PERCENT, AccountUsage, usageHold } from "./five-hour-hold";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
@@ -62,7 +62,7 @@ export function limitAlertName(n: LimitNotice): string {
 export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
     case "five-hour-hold":
-      return `The ChatGPT account on the shared relay is close to its 5-hour or weekly limit, so test callers are held until it resets.`;
+      return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
     case "go-ahead":
       return `"${n.who}" used all ${n.cap} requests of its go-ahead on the shared relay.`;
     case "standing-weekly":
