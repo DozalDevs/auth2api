@@ -149,3 +149,16 @@ test("a nearly spent week holds test callers until the week resets, not the 5 ho
   );
   assert.equal(usageHold(VICTOR, [week], NOW), null);
 });
+
+test("CI jobs go on over a spent week until their own weekly line", () => {
+  const week = (percent: number) => ({
+    ...account(10),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-09T00:00:00Z",
+  });
+  assert.equal(usageHold(CI, [week(94)], NOW), null);
+  assert.equal(
+    usageHold(CI, [week(95)], NOW)?.until,
+    "2099-01-09T00:00:00.000Z",
+  );
+});
