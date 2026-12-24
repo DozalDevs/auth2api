@@ -12,6 +12,7 @@ import { buildRegistry } from "../src/providers/registry";
 import { createServer } from "../src/server";
 
 import { fiveHourHold } from "../src/go-guard/five-hour-hold";
+import { GoGuard } from "../src/go-guard/guard";
 
 const NOW = Date.parse("2099-01-07T12:00:00Z");
 const account = (percent: number, resetsAt = "2099-01-07T14:00:00Z") => ({
@@ -86,7 +87,10 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
           "content-type": "application/json",
           "x-relay-caller": caller,
         },
-        body: JSON.stringify({ model: "gpt-5.6-luna", messages: [] }),
+        body: JSON.stringify({
+          model: "gpt-5.6-luna",
+          messages: [{ role: "user", content: "hi" }],
+        }),
       },
     );
     return { status: res.status, body: await res.text() };
@@ -96,6 +100,18 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   assert.match(held.body, /full for tests until/);
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
-  assert.notEqual(through.status, 403);
+  assert.equal(through.status, 503);
   assert.doesNotMatch(through.body, /full for tests/);
+});
+
+test("held test callers raise one alert per limit period", () => {
+  const alerts: string[] = [];
+  const guard = new GoGuard(
+    { enabled: true, "guarded-keys": [], "ask-whom": "nobody" } as never,
+    { now: () => NOW, onLimit: (n) => alerts.push(n.limit) },
+  );
+  assert.ok(guard.held(CI, [account(90)]));
+  assert.ok(guard.held(CI, [account(95)]));
+  assert.ok(guard.held(CI, [account(95, "2099-01-07T19:00:00Z")]));
+  assert.deepEqual(alerts, ["five-hour-hold", "five-hour-hold"]);
 });
