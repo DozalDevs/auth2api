@@ -12,7 +12,11 @@ import { buildRegistry } from "../src/providers/registry";
 import { createServer } from "../src/server";
 
 import { usageHold } from "../src/go-guard/five-hour-hold";
-import { GoGuard } from "../src/go-guard/guard";
+import {
+  GoGuard,
+  validateGoAhead,
+  validateGoGuard,
+} from "../src/go-guard/guard";
 
 const NOW = Date.parse("2099-01-07T12:00:00Z");
 const account = (percent: number, resetsAt = "2099-01-07T14:00:00Z") => ({
@@ -161,4 +165,49 @@ test("CI jobs go on over a spent week until their own weekly line", () => {
     usageHold(CI, [week(95)], NOW)?.until,
     "2099-01-09T00:00:00.000Z",
   );
+});
+
+test("a past-hold go-ahead passes its agent until its cap, its time and CI's line", () => {
+  let now = NOW;
+  const guard = new GoGuard(
+    validateGoGuard({
+      enabled: true,
+      "guarded-keys": ["test"],
+      "ask-whom": "the overseer",
+      standing: [],
+      "go-aheads": [
+        {
+          agent: "rec",
+          until: "2099-01-07T13:00:00Z",
+          cap: 2,
+          "past-hold": true,
+        },
+        { agent: "plain", until: "2099-01-07T13:00:00Z", cap: 2 },
+      ],
+    })!,
+    { now: () => now },
+  );
+  const rec = "dev/some-worktree/go:rec";
+  assert.equal(guard.held(rec, [account(94)]), null);
+  assert.ok(guard.held("dev/some-worktree/go:plain", [account(94)]));
+  assert.ok(guard.held("dev/some-worktree/go:other", [account(94)]));
+  assert.ok(guard.held(rec, [account(95)]), "stops at CI's line");
+
+  for (let call = 1; call <= 2; call++) {
+    assert.equal(guard.held(rec, [account(94)]), null);
+    assert.equal(guard.check("test", rec).allow, true);
+  }
+  assert.ok(guard.held(rec, [account(94)]), "ends at its cap");
+
+  guard.setGoAhead(
+    validateGoAhead({
+      agent: "rec",
+      until: "2099-01-07T13:00:00Z",
+      cap: 2,
+      "past-hold": true,
+    }),
+  );
+  assert.equal(guard.held(rec, [account(94)]), null);
+  now = Date.parse("2099-01-07T13:00:00Z");
+  assert.ok(guard.held(rec, [account(94)]), "ends at its time");
 });

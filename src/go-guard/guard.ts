@@ -81,6 +81,8 @@ export interface GoAhead {
   until: string;
   /** Requests this go-ahead lets through in total. */
   cap: number;
+  /** Lets this agent past the hold on agents' tests, up to CI's line, while the go-ahead is live. */
+  "past-hold"?: boolean;
 }
 
 export interface StandingGoAhead {
@@ -191,7 +193,15 @@ export function validateGoAhead(g: unknown, where = "go-ahead"): GoAhead {
     throw new Error(`${where}.until must be an ISO time`);
   if (typeof e.cap !== "number" || !Number.isInteger(e.cap) || e.cap < 1)
     throw new Error(`${where}.cap must be a whole number above 0`);
-  return { agent: e.agent, until: new Date(e.until).toISOString(), cap: e.cap };
+  const pastHold = e["past-hold"];
+  if (pastHold !== undefined && typeof pastHold !== "boolean")
+    throw new Error(`${where}.past-hold must be true or false`);
+  return {
+    agent: e.agent,
+    until: new Date(e.until).toISOString(),
+    cap: e.cap,
+    ...(pastHold && { "past-hold": true }),
+  };
 }
 
 interface SavedCounts {
@@ -299,7 +309,15 @@ export class GoGuard {
     caller: string | undefined,
     accounts: AccountUsage[],
   ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
-    const hold = usageHold(caller, accounts, this.now());
+    const agent = goAgentOf(caller);
+    const go = agent
+      ? this.config["go-aheads"].find((g) => g.agent === agent)
+      : undefined;
+    const pastHold =
+      go?.["past-hold"] === true &&
+      Date.parse(go.until) > this.now() &&
+      (this.used.get(go.agent) ?? 0) < go.cap;
+    const hold = usageHold(caller, accounts, this.now(), pastHold);
     if (!hold) return null;
     this.limitReached(
       `five-hour-hold:${hold.line}:${hold.until}`,
@@ -345,6 +363,10 @@ export class GoGuard {
           });
           return { allow: false, status: 429, message };
         }
+        if (go["past-hold"])
+          console.log(
+            `[go-guard] past-hold go-ahead "${agent}": call ${n + 1} of ${go.cap}`,
+          );
         this.used.set(agent, n + 1);
         this.countChanged();
         return { allow: true, via: `go:${agent}` };

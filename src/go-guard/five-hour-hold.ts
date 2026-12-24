@@ -50,9 +50,11 @@ export function usageHold(
   caller: string | undefined,
   accounts: AccountUsage[],
   now: number,
+  pastHold = false,
 ): { until: string; message: string; line: number } | null {
   if (!caller?.startsWith("dev/") || accounts.length === 0) return null;
-  const ci = isCiCaller(caller);
+  // A live past-hold go-ahead lets its agent go as far as CI does, never further.
+  const ci = pastHold || isCiCaller(caller);
   const line = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
   const weeklyLine = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_WEEKLY_PERCENT;
   const resets: number[] = [];
