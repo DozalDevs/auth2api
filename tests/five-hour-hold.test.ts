@@ -24,8 +24,8 @@ const CI = "dev/ci-hire-in-browser@1";
 
 test("test callers are refused at the line and told until when", () => {
   assert.match(
-    fiveHourHold(CI, [account(70)], NOW) ?? "",
-    /full for tests until 2099-01-07T14:00:00\.000Z/,
+    fiveHourHold(CI, [account(70)], NOW)?.message ?? "",
+    /full for tests until about 14:00 UTC/,
   );
   assert.equal(fiveHourHold(CI, [account(69)], NOW), null);
 });
@@ -94,5 +94,8 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   const held = await call(CI);
   assert.equal(held.status, 403);
   assert.match(held.body, /full for tests until/);
-  assert.doesNotMatch((await call(VICTOR)).body, /full for tests/);
+  // Past the hold it reaches the model route, which has no account to answer with here.
+  const through = await call(VICTOR);
+  assert.notEqual(through.status, 403);
+  assert.doesNotMatch(through.body, /full for tests/);
 });

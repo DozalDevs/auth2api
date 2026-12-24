@@ -65,7 +65,6 @@ import {
   limitAlertName,
 } from "./go-guard/guard";
 import { testContactRefusal } from "./go-guard/contact-check";
-import { fiveHourHold } from "./go-guard/five-hour-hold";
 import {
   LoginThrottle,
   SESSION_COOKIE,
@@ -718,10 +717,9 @@ export function createServer(
     if (req.method !== "POST" || !goGuard?.enabled) return next();
     if (isGoModel(req.body?.model)) return next();
     const codex = registry.all().find((p) => p.id === "codex");
-    const refusal = fiveHourHold(
+    const refusal = goGuard.held(
       callerTag(req.headers["x-relay-caller"]),
       codex?.manager.getStatuses() ?? [],
-      Date.now(),
     );
     if (!refusal) return next();
     res.status(403).json({ error: { message: refusal, type: "relay_held" } });

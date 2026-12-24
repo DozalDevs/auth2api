@@ -10,12 +10,18 @@ export interface FiveHourUsage {
   fiveHourResetsAt?: string | null;
 }
 
+/*
+ * The label is set by the client, like every caller label the go-ahead guard reads: this stops our own test runs
+ * crowding production out, not a forged label. An account with no usage reading holds nothing, so a failed read
+ * never stops all testing.
+ */
+
 /** The refusal for this caller, or null. Held only while every account is at the line and its reset is still ahead. */
 export function fiveHourHold(
   caller: string | undefined,
   accounts: FiveHourUsage[],
   now: number,
-): string | null {
+): { until: string; message: string } | null {
   if (!caller?.startsWith("dev/") || accounts.length === 0) return null;
   const resets: number[] = [];
   for (const account of accounts) {
@@ -28,5 +34,8 @@ export function fiveHourHold(
     resets.push(reset);
   }
   const until = new Date(Math.min(...resets)).toISOString();
-  return `This shared relay is full for tests until ${until}: ${DEV_HOLD_AT_PERCENT}% of the account's 5-hour limit is used and the rest is kept for production. Stop here and try again after that time.`;
+  return {
+    until,
+    message: `This shared relay is full for tests until about ${until.slice(11, 16)} UTC: ${DEV_HOLD_AT_PERCENT}% of the account's 5-hour limit is used and the rest is kept for production. Stop here and try again later.`,
+  };
 }
