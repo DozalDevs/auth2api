@@ -722,7 +722,10 @@ export function createServer(
       codex?.manager.getStatuses() ?? [],
     );
     if (!refusal) return next();
-    res.status(403).json({ error: { message: refusal, type: "relay_held" } });
+    res.set("Retry-After", String(refusal.retryAfterSeconds));
+    res
+      .status(403)
+      .json({ error: { message: refusal.message, type: "relay_held" } });
   });
 
   // Go-ahead guard: on a shared relay, a guarded key's model calls need a

@@ -299,7 +299,10 @@ export class GoGuard {
    * The refusal for a test caller while the account's 5-hour limit is nearly used (see five-hour-hold.ts), or
    * null. Raises one alert per limit period.
    */
-  held(caller: string | undefined, accounts: FiveHourUsage[]): string | null {
+  held(
+    caller: string | undefined,
+    accounts: FiveHourUsage[],
+  ): { message: string; retryAfterSeconds: number } | null {
     const hold = fiveHourHold(caller, accounts, this.now());
     if (!hold) return null;
     this.limitReached(`five-hour-hold:${hold.until}`, hold.message, {
@@ -307,7 +310,12 @@ export class GoGuard {
       who: "test callers",
       cap: DEV_HOLD_AT_PERCENT,
     });
-    return hold.message;
+    return {
+      message: hold.message,
+      retryAfterSeconds: Math.ceil(
+        (Date.parse(hold.until) - this.now()) / 1000,
+      ),
+    };
   }
 
   /** Decides one model call; counts it when allowed. */

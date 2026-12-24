@@ -93,10 +93,15 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
         }),
       },
     );
-    return { status: res.status, body: await res.text() };
+    return {
+      status: res.status,
+      retryAfter: Number(res.headers.get("retry-after")),
+      body: await res.text(),
+    };
   };
   const held = await call(CI);
   assert.equal(held.status, 403);
+  assert.ok(held.retryAfter > 3500 && held.retryAfter <= 3600);
   assert.match(held.body, /full for tests until/);
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
