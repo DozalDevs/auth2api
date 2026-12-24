@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import fs from "node:fs";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import yaml from "js-yaml";
+
+import { Config, loadConfig } from "../src/config";
+import { buildRegistry } from "../src/providers/registry";
+import { createServer } from "../src/server";
+
+import { fiveHourHold } from "../src/go-guard/five-hour-hold";
+
+const NOW = Date.parse("2099-01-07T12:00:00Z");
+const account = (percent: number, resetsAt = "2099-01-07T14:00:00Z") => ({
+  fiveHourUsedPercent: percent,
+  fiveHourResetsAt: resetsAt,
+});
+const VICTOR =
+  "prod/ai-employees-oregon/org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
+const CI = "dev/ci-hire-in-browser@1";
+
+test("test callers are refused at the line and told until when", () => {
+  assert.match(
+    fiveHourHold(CI, [account(70)], NOW) ?? "",
+    /full for tests until 2099-01-07T14:00:00\.000Z/,
+  );
+  assert.equal(fiveHourHold(CI, [account(69)], NOW), null);
+});
+
+test("Victor's organization still gets through a full account", () => {
+  assert.equal(fiveHourHold(VICTOR, [account(100)], NOW), null);
+});
+
+test("a passed reset, a second account with room or no reading holds nothing", () => {
+  assert.equal(
+    fiveHourHold(CI, [account(90, "2099-01-07T11:00:00Z")], NOW),
+    null,
+  );
+  assert.equal(fiveHourHold(CI, [account(90), account(10)], NOW), null);
+  assert.equal(fiveHourHold(CI, [], NOW), null);
+  assert.equal(fiveHourHold(CI, [{}], NOW), null);
+});
+
+test("the relay refuses a test caller on a full account and lets Victor's organization past the hold", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auth2api-hold-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Built here so the code holds no key-shaped string.
+  const key = "k".repeat(32);
+  const configPath = path.join(dir, "config.yaml");
+  fs.writeFileSync(
+    configPath,
+    yaml.dump({
+      port: 1,
+      "auth-dir": dir,
+      "api-keys": [{ name: "app", key: key, models: ["*"] }],
+      "go-guard": { enabled: true, "guarded-keys": [], "ask-whom": "nobody" },
+    }),
+  );
+  const config: Config = {
+    ...loadConfig(configPath),
+    host: "127.0.0.1",
+    port: 0,
+    stats: { enabled: false },
+  };
+  const registry = buildRegistry(dir);
+  const manager = registry.get("codex").manager;
+  manager.getStatuses = () => [
+    {
+      fiveHourUsedPercent: 100,
+      fiveHourResetsAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as ReturnType<typeof manager.getStatuses>[number],
+  ];
+  const server = createServer(config, registry).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const call = async (caller: string) => {
+    const res = await fetch(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+          "x-relay-caller": caller,
+        },
+        body: JSON.stringify({ model: "gpt-5.6-luna", messages: [] }),
+      },
+    );
+    return { status: res.status, body: await res.text() };
+  };
+  const held = await call(CI);
+  assert.equal(held.status, 403);
+  assert.match(held.body, /full for tests until/);
+  assert.doesNotMatch((await call(VICTOR)).body, /full for tests/);
+});

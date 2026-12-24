@@ -65,6 +65,7 @@ import {
   limitAlertName,
 } from "./go-guard/guard";
 import { testContactRefusal } from "./go-guard/contact-check";
+import { fiveHourHold } from "./go-guard/five-hour-hold";
 import {
   LoginThrottle,
   SESSION_COOKIE,
@@ -709,6 +710,22 @@ export function createServer(
   app.use(["/v1", "/codex", "/backend-api/codex"], requireApiKey);
   app.use(["/v1", "/codex", "/backend-api/codex"], statsFinishMiddleware);
   app.use("/v1/images", defaultImageModel(catalog));
+
+  // The rest of the account's 5-hour limit is kept from test callers; see go-guard/five-hour-hold.ts.
+  // Before the go-ahead guard, so a refused call is not counted against anyone's cap. A 403, so that a
+  // client neither retries it nor moves the call to another provider.
+  app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {
+    if (req.method !== "POST" || !goGuard?.enabled) return next();
+    if (isGoModel(req.body?.model)) return next();
+    const codex = registry.all().find((p) => p.id === "codex");
+    const refusal = fiveHourHold(
+      callerTag(req.headers["x-relay-caller"]),
+      codex?.manager.getStatuses() ?? [],
+      Date.now(),
+    );
+    if (!refusal) return next();
+    res.status(403).json({ error: { message: refusal, type: "relay_held" } });
+  });
 
   // Go-ahead guard: on a shared relay, a guarded key's model calls need a
   // live go-ahead or a standing one (see go-guard/guard.ts).
