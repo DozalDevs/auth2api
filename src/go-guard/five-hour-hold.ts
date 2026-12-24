@@ -36,6 +36,6 @@ export function fiveHourHold(
   const until = new Date(Math.min(...resets)).toISOString();
   return {
     until,
-    message: `This shared relay is full for tests until about ${until.slice(0, 10)} ${until.slice(11, 16)} UTC: ${DEV_HOLD_AT_PERCENT}% of the account's 5-hour limit is used and the rest is kept for production. Stop here and try again later.`,
+    message: `This shared relay is full for tests until about ${until.slice(0, 10)} ${until.slice(11, 16)} UTC: ${DEV_HOLD_AT_PERCENT}% of the account's 5-hour limit is used and the rest is kept for production. Stop here and try again after ${until.slice(11, 16)} UTC.`,
   };
 }
