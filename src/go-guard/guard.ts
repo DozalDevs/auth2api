@@ -302,7 +302,7 @@ export class GoGuard {
   held(
     caller: string | undefined,
     accounts: FiveHourUsage[],
-  ): { message: string; retryAfterSeconds: number } | null {
+  ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
     const hold = fiveHourHold(caller, accounts, this.now());
     if (!hold) return null;
     this.limitReached(`five-hour-hold:${hold.until}`, hold.message, {
@@ -312,6 +312,7 @@ export class GoGuard {
     });
     return {
       message: hold.message,
+      retryAt: hold.until,
       retryAfterSeconds: Math.ceil(
         (Date.parse(hold.until) - this.now()) / 1000,
       ),

@@ -26,7 +26,7 @@ const CI = "dev/ci-hire-in-browser@1";
 test("test callers are refused at the line and told until when", () => {
   assert.match(
     fiveHourHold(CI, [account(70)], NOW)?.message ?? "",
-    /full for tests until about 14:00 UTC/,
+    /full for tests until about 2099-01-07 14:00 UTC/,
   );
   assert.equal(fiveHourHold(CI, [account(69)], NOW), null);
 });
@@ -103,6 +103,7 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   assert.equal(held.status, 403);
   assert.ok(held.retryAfter > 3500 && held.retryAfter <= 3600);
   assert.match(held.body, /full for tests until/);
+  assert.ok(Date.parse(JSON.parse(held.body).error.retry_at) > Date.now());
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
   assert.equal(through.status, 503);
