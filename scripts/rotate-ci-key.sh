@@ -33,7 +33,9 @@ const old = entry("ci-actions");
 if (old) lines.splice(old[0], old[1] - old[0]);
 const key = `sk-${require("crypto").randomBytes(32).toString("hex")}`;
 lines.splice(start + 1, 0, "  - name: ci-actions", `    key: ${key}`, ...models);
-fs.writeFileSync(file, lines.join("\n"), { mode: 0o600 });
+// Written beside and renamed over, so a cut session never leaves half a config.
+fs.writeFileSync(`${file}.tmp`, lines.join("\n"), { mode: 0o600 });
+fs.renameSync(`${file}.tmp`, file);
 process.stdout.write(key);
 JS
 )
