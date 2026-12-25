@@ -147,10 +147,30 @@ test("agents and CI alike stop at 30% of the week, held until the week resets, a
     assert.equal(usageHold(caller, [week(29)], NOW), null);
     assert.equal(
       usageHold(caller, [week(30)], NOW)?.message,
-      "The rest of this ChatGPT week is Victor's own: tests stop at 30% used. The test account's week refills Thu, Jan 8, 6:00 PM CT.",
+      "The rest of this ChatGPT week is Victor's own: every other use stops at 30% used. The test account's week refills Thu, Jan 8, 6:00 PM CT.",
     );
   }
   assert.equal(usageHold(VICTOR, [week(100)], NOW), null);
+});
+
+test("only Victor's organization passes the weekly line: production, Smoke Test and unlabelled calls stop too", () => {
+  const week = (percent: number) => ({
+    ...account(10),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-09T00:00:00Z",
+  });
+  for (const caller of [
+    "prod/ai-employees-oregon:run/org:00000000-0000-0000-0000-000000000005",
+    "prod/ai-employee-orchestrator-oregon",
+    undefined,
+  ]) {
+    assert.equal(usageHold(caller, [week(29)], NOW), null);
+    assert.equal(
+      usageHold(caller, [week(30)], NOW)?.until,
+      "2099-01-09T00:00:00.000Z",
+    );
+    assert.equal(usageHold(caller, [account(100)], NOW), null);
+  }
 });
 
 test("a past-hold go-ahead passes its agent until its cap, its time and CI's line", () => {
