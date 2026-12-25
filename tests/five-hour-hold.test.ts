@@ -121,6 +121,19 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   assert.ok(Date.parse(JSON.parse(held.body).error.retry_at) > Date.now());
   // A test held below the weekly share is told apart from the share itself; our CI reads this field.
   assert.equal(JSON.parse(held.body).error.held_for, "account_limit");
+  // Past the weekly line a caller that is not a test gets what a full account answers, so the app moves to backup.
+  manager.getStatuses = () => [
+    {
+      weeklyUsedPercent: 30,
+      weeklyResetsAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as ReturnType<typeof manager.getStatuses>[number],
+  ];
+  const smoke = await call(
+    "prod/ai-employees-oregon/org:00000000-0000-0000-0000-000000000005",
+  );
+  assert.equal(smoke.status, 429);
+  assert.equal(smoke.retryAfter, 0);
+  assert.equal((await call(AGENT)).status, 403);
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
   assert.equal(through.status, 503);
