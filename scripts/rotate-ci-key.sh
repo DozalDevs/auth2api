@@ -38,11 +38,18 @@ process.stdout.write(key);
 JS
 )
 encoded=$(printf '%s' "$remote" | base64 | tr -d '\n')
-key=$(fly ssh console -a "$APP" -C "node -e \"eval(Buffer.from('$encoded','base64').toString())\"" 2>/dev/null | tr -d '\r\n')
+key=$(fly ssh console -a "$APP" -C "node -e \"eval(Buffer.from('$encoded','base64').toString())\"" | tr -d '\r\n')
 [[ $key =~ ^sk-[a-f0-9]{64}$ ]] || {
-  echo "no new key came back from $APP; $SECRET was left as it was" >&2
+  echo "no new key came back from $APP, so $SECRET was not changed. Run this again before the relay next restarts." >&2
   exit 1
 }
-printf '%s' "$key" | gh secret set "$SECRET" -R "$REPO"
-fly apps restart "$APP"
+# The relay keeps using its old key until it restarts, so a failure here is fixed by running the script again.
+printf '%s' "$key" | gh secret set "$SECRET" -R "$REPO" || {
+  echo "GitHub did not take the key. Run this again before the relay next restarts." >&2
+  exit 1
+}
+fly apps restart "$APP" || {
+  echo "GitHub holds the new key but the relay did not restart. Restart it: fly apps restart $APP" >&2
+  exit 1
+}
 echo "$SECRET in $REPO now holds the new ci-actions key, and $APP restarted with it"
