@@ -328,3 +328,78 @@ test("the hiring test's key alerts on a long run, a call outside a run and a hea
     [40, 0, 400],
   );
 });
+
+test("the server counts only the hiring test key's model calls", async () => {
+  const { createServer } = await import("../src/server");
+  assert.ok(createServer);
+  const source = await import("node:fs").then((fs) =>
+    fs.readFileSync("src/server.ts", "utf8"),
+  );
+  assert.match(source, /req\.method === "POST" && entry\.name === CI_KEY_NAME/);
+});
+
+test("the server watches the hiring test key's model calls and no other key's", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auth2api-cikey-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const key = (name: string) => ({
+    name,
+    key: `sk-${name}-0123456789abcdef`,
+    models: ["*"],
+  });
+  const configPath = path.join(dir, "config.yaml");
+  fs.writeFileSync(
+    configPath,
+    yaml.dump({
+      port: 1,
+      "auth-dir": dir,
+      "api-keys": [key("ci-actions"), key("dev")],
+      "go-guard": {
+        enabled: true,
+        "guarded-keys": [],
+        "ask-whom": "the overseer",
+        standing: [],
+        "go-aheads": [],
+      },
+    }),
+  );
+  const config: Config = {
+    ...loadConfig(configPath),
+    host: "127.0.0.1",
+    port: 0,
+    stats: { enabled: false },
+  };
+  const server = createServer(config, buildRegistry(dir)).listen(
+    0,
+    "127.0.0.1",
+  );
+  await once(server, "listening");
+  t.after(() => server.close());
+  const warn = t.mock.method(console, "warn", () => {});
+  const call = (name: string) =>
+    fetch(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${key(name).key}`,
+          "content-type": "application/json",
+          "x-relay-caller": "dev/laptop",
+        },
+        body: JSON.stringify({
+          model: "gpt-6-luna",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      },
+    );
+  const warned = () =>
+    warn.mock.calls.filter((c) =>
+      /not a hiring test run \(label: dev\/laptop\)/.test(
+        String(c.arguments[0]),
+      ),
+    ).length;
+
+  await call("dev");
+  assert.equal(warned(), 0);
+  await call("ci-actions");
+  assert.equal(warned(), 1);
+});

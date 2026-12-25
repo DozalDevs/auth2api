@@ -15,11 +15,11 @@ export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
  * key only GitHub's checks hold: a label alone is something any holder of a relay key can type.
  */
 export const CI_KEY_NAME = "ci-actions";
-const HIRE_TEST = /^dev\/ci-hire-in-browser@\d+[:/]/;
+const HIRE_TEST = /^dev\/ci-hire-in-browser@(\d+)[:/]/;
 
 /** The hiring test's run number in a caller label, or null when the label is not a hiring test's. */
 export function hireTestRun(caller: string | undefined): string | null {
-  return /^dev\/ci-hire-in-browser@(\d+)[:/]/.exec(caller ?? "")?.[1] ?? null;
+  return HIRE_TEST.exec(caller ?? "")?.[1] ?? null;
 }
 
 /** Victor's own organization, the only caller that goes past his weekly line. */

@@ -75,7 +75,7 @@ export function limitNoticeText(n: LimitNotice): string {
     case "ci-key":
       return n.cap
         ? `The hiring test's key on the shared relay passed ${n.cap} calls: check who is using it.`
-        : "The hiring test's key on the shared relay was used outside a hiring test run: check who is using it.";
+        : `The hiring test's key on the shared relay was used outside a hiring test run (${n.who}): check who is using it.`;
     case "five-hour-hold":
       return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
     case "go-ahead":
@@ -327,24 +327,30 @@ export class GoGuard {
   seenCiKey(caller: string | undefined): void {
     const day = new Date(this.now()).toISOString().slice(0, 10);
     if (this.ciKey.day !== day) this.ciKey = { day, total: 0, runs: new Map() };
-    const warn = (id: string, message: string, cap: number) =>
+    const warn = (
+      id: string,
+      message: string,
+      cap: number,
+      who = "the hiring test's key",
+    ) =>
       this.limitReached(`ci-key:${day}:${id}`, message, {
         limit: "ci-key",
-        who: "the hiring test's key",
+        who,
         cap,
       });
     if (++this.ciKey.total > CI_KEY_DAILY_CALLS)
       warn(
         "day",
-        `The hiring test's key made more than ${CI_KEY_DAILY_CALLS} calls today.`,
+        `The hiring test's key made more than ${CI_KEY_DAILY_CALLS} calls on ${day} (UTC).`,
         CI_KEY_DAILY_CALLS,
       );
     const run = hireTestRun(caller);
     if (run === null) {
       warn(
         "no-run",
-        "The hiring test's key was used by a call that is not a hiring test run.",
+        `The hiring test's key was used by a call that is not a hiring test run (label: ${caller ?? "none"}).`,
         0,
+        `call labelled ${caller ?? "none"}`,
       );
       return;
     }
