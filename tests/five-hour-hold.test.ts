@@ -221,3 +221,13 @@ test("a past-hold go-ahead passes its agent until its cap, its time and CI's lin
   now = Date.parse("2099-01-07T13:00:00Z");
   assert.ok(guard.held(rec, [account(94)]), "ends at its time");
 });
+
+test("only the exact organization label is Victor's", () => {
+  assert.ok(
+    usageHold(
+      "prod/ai-employees-oregon/org:4b248aa1-88b8-4742-8ba1-fd670cc9561b-copy",
+      [week(50)],
+      NOW,
+    ),
+  );
+});

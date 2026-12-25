@@ -71,7 +71,8 @@ export function usageHold(
   now: number,
   pastHold = false,
 ): { until: string; message: string; line: number } | null {
-  if (caller?.includes(VICTOR_ORG) || accounts.length === 0) return null;
+  if (caller?.split("/").includes(VICTOR_ORG) || accounts.length === 0)
+    return null;
   const test = caller?.startsWith("dev/") ?? false;
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
   const ci = test && (pastHold || isCiCaller(caller!));

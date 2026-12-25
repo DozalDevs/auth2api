@@ -710,7 +710,8 @@ export function createServer(
   app.use(["/v1", "/codex", "/backend-api/codex"], statsFinishMiddleware);
   app.use("/v1/images", defaultImageModel(catalog));
 
-  // The rest of the account's 5-hour or weekly limit is kept from test callers; see go-guard/five-hour-hold.ts.
+  // Tests are held at the account's 5-hour and weekly lines, and every caller but Victor's organization at the weekly
+  // one; see go-guard/five-hour-hold.ts.
   // Before the go-ahead guard, so a refused call is not counted against anyone's cap. A 403, which our
   // app neither retries nor moves to another provider; Retry-After and retry_at say when the hold ends.
   app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {

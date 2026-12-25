@@ -307,7 +307,7 @@ export class GoGuard {
   }
 
   /**
-   * The refusal for a test caller while one of the account's limits is nearly used (see five-hour-hold.ts), or
+   * The refusal for a held caller while one of the account's limits is nearly used (see five-hour-hold.ts), or
    * null. Raises one alert per limit period.
    */
   held(
@@ -332,9 +332,9 @@ export class GoGuard {
         who:
           hold.line === CI_HOLD_AT_PERCENT
             ? "CI jobs"
-            : hold.line === TEST_HOLD_AT_WEEKLY_PERCENT
-              ? "everyone but Victor's organization"
-              : "agent tests",
+            : caller?.startsWith("dev/")
+              ? "agent tests"
+              : "everyone but Victor's organization",
         cap: hold.line,
       },
     );
