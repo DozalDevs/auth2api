@@ -74,7 +74,7 @@ export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
     case "ci-key":
       return n.cap
-        ? `One hiring test run on the shared relay, or the day, passed ${n.cap} calls with the hiring test's key (${n.who}): check who is using it.`
+        ? `The hiring test's key on the shared relay passed ${n.cap} calls in ${n.who}: check who is using it.`
         : `The hiring test's key on the shared relay was used outside a hiring test run (${n.who}): check who is using it.`;
     case "five-hour-hold":
       return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
@@ -343,7 +343,7 @@ export class GoGuard {
         "day",
         `The hiring test's key made more than ${CI_KEY_DAILY_CALLS} calls on ${day} (UTC).`,
         CI_KEY_DAILY_CALLS,
-        `all runs on ${day}`,
+        `all runs on ${day} together`,
       );
     const run = hireTestRun(caller);
     if (run === null) {
@@ -362,7 +362,7 @@ export class GoGuard {
         `run:${run}`,
         `Hiring test run ${run} made more than ${CI_KEY_RUN_CALLS} calls with its key.`,
         CI_KEY_RUN_CALLS,
-        `run ${run}`,
+        `one test run (number ${run})`,
       );
   }
 
