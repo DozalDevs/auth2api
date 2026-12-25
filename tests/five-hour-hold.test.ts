@@ -256,3 +256,24 @@ test("the weekly refusal is the owner's share", () => {
   };
   assert.equal(usageHold("dev/laptop", [week], NOW)?.line, 30);
 });
+
+test("the hiring test runs while the week has any room; other CI jobs stop at 30%", () => {
+  const week = (percent: number) => ({
+    ...account(0),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  });
+  for (const hire of [
+    "dev/ci-hire-in-browser@51712954763/go:ci-hire",
+    "dev/ci-hire-in-browser@51712954763:run/org:00000000-0000-0000-0000-000000000005",
+  ]) {
+    assert.equal(usageHold(hire, [week(99)], NOW), null);
+    assert.ok(usageHold(hire, [week(100)], NOW));
+  }
+  for (const other of [
+    "dev/ci-recording-smoke@1",
+    "dev/ci-hire-in-browser-copy@1",
+    "dev/laptop/ci-hire-in-browser@1",
+  ])
+    assert.ok(usageHold(other, [week(30)], NOW));
+});

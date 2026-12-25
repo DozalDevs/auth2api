@@ -10,6 +10,9 @@ export const CI_HOLD_AT_PERCENT = 95;
  * the week is used, whoever used it. Every other caller stops there too, production labels and unlabelled calls included.
  */
 export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
+/** The browser hiring test, which may use the whole week (Victor, Dec 24); its label is its CI job and run. */
+const HIRE_TEST = /^dev\/ci-hire-in-browser@\d+[:/]/;
+
 /** Victor's own organization, the only caller that goes past his weekly line. */
 const VICTOR_ORG = "org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
 
@@ -74,6 +77,9 @@ export function usageHold(
   if (caller?.split("/").includes(VICTOR_ORG) || accounts.length === 0)
     return null;
   const test = caller?.startsWith("dev/") ?? false;
+  const weeklyLine = HIRE_TEST.test(caller ?? "")
+    ? 100
+    : TEST_HOLD_AT_WEEKLY_PERCENT;
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
   const ci = test && (pastHold || isCiCaller(caller!));
   // Everyone else has no 5-hour line, only the weekly one.
@@ -81,18 +87,17 @@ export function usageHold(
   const resets: number[] = [];
   let weekly = true;
   for (const account of accounts) {
-    // A week already used up is left to the upstream's own 429 for anyone but a test: our app answers that by moving to
-    // its backup, and stops on a 403. So these callers are held only between the line and a full week, and the hold
-    // starts by itself when a new week does.
+    // A week already used up is left to the upstream's own 429 for anyone but a test. Between the line and a full week
+    // they get a 429 from here (server.ts), so our app moves to its backup as it does on a full account.
     if (!test && (account.weeklyUsedPercent ?? 0) >= 100) continue;
-    const reset = heldUntil(account, now, line, TEST_HOLD_AT_WEEKLY_PERCENT);
+    const reset = heldUntil(account, now, line, weeklyLine);
     if (reset === null) return null;
     resets.push(reset);
-    weekly &&= (account.weeklyUsedPercent ?? 0) >= TEST_HOLD_AT_WEEKLY_PERCENT;
+    weekly &&= (account.weeklyUsedPercent ?? 0) >= weeklyLine;
   }
   if (!resets.length) return null;
   const until = new Date(Math.min(...resets)).toISOString();
-  if (weekly)
+  if (weekly && weeklyLine === TEST_HOLD_AT_WEEKLY_PERCENT)
     return {
       until,
       line: TEST_HOLD_AT_WEEKLY_PERCENT,
