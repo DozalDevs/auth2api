@@ -313,7 +313,13 @@ export class GoGuard {
   held(
     caller: string | undefined,
     accounts: AccountUsage[],
-  ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
+  ): {
+    message: string;
+    retryAt: string;
+    retryAfterSeconds: number;
+    /** Which rule refused: the owner's share of the week, or the account's limits nearly used. Our CI reads it. */
+    heldFor: "weekly_share" | "account_limit";
+  } | null {
     const agent = goAgentOf(caller);
     const go = agent
       ? this.config["go-aheads"].find((g) => g.agent === agent)
@@ -340,6 +346,10 @@ export class GoGuard {
     );
     return {
       message: hold.message,
+      heldFor:
+        hold.line === TEST_HOLD_AT_WEEKLY_PERCENT
+          ? "weekly_share"
+          : "account_limit",
       retryAt: hold.until,
       retryAfterSeconds: Math.ceil(
         (Date.parse(hold.until) - this.now()) / 1000,

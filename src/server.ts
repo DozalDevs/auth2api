@@ -728,6 +728,7 @@ export function createServer(
       error: {
         message: refusal.message,
         type: "relay_held",
+        held_for: refusal.heldFor,
         retry_at: refusal.retryAt,
       },
     });

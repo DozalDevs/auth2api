@@ -119,6 +119,8 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   assert.ok(held.retryAfter > 3500 && held.retryAfter <= 3600);
   assert.match(held.body, /test account is full until/);
   assert.ok(Date.parse(JSON.parse(held.body).error.retry_at) > Date.now());
+  // A test held below the weekly share is told apart from the share itself; our CI reads this field.
+  assert.equal(JSON.parse(held.body).error.held_for, "account_limit");
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
   assert.equal(through.status, 503);
@@ -244,4 +246,13 @@ test("a full account does not switch the hold off for the others", () => {
     "prod/ai-employees-oregon/org:00000000-0000-0000-0000-000000000005";
   assert.ok(usageHold(caller, [week(100), week(50)], NOW));
   assert.equal(usageHold(caller, [week(100), week(10)], NOW), null);
+});
+
+test("the weekly refusal is the owner's share", () => {
+  const week = {
+    ...account(0),
+    weeklyUsedPercent: 30,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  };
+  assert.equal(usageHold("dev/laptop", [week], NOW)?.line, 30);
 });
