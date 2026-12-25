@@ -343,6 +343,7 @@ export class GoGuard {
         "day",
         `The hiring test's key made more than ${CI_KEY_DAILY_CALLS} calls on ${day} (UTC).`,
         CI_KEY_DAILY_CALLS,
+        `all runs on ${day}`,
       );
     const run = hireTestRun(caller);
     if (run === null) {
