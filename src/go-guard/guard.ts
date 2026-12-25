@@ -74,7 +74,7 @@ export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
     case "ci-key":
       return n.cap
-        ? `The hiring test's key on the shared relay passed ${n.cap} calls (${n.who}): check who is using it.`
+        ? `One hiring test run on the shared relay, or the day, passed ${n.cap} calls with the hiring test's key (${n.who}): check who is using it.`
         : `The hiring test's key on the shared relay was used outside a hiring test run (${n.who}): check who is using it.`;
     case "five-hour-hold":
       return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
