@@ -280,13 +280,17 @@ test("the hiring test runs while the week has any room; other CI jobs stop at 30
     "dev/ci-hire-in-browser@51712954763/go:ci-hire",
     "dev/ci-hire-in-browser@51712954763:run/org:00000000-0000-0000-0000-000000000005",
   ]) {
-    assert.equal(usageHold(hire, [week(99)], NOW), null);
-    assert.ok(usageHold(hire, [week(100)], NOW));
+    const held = (percent: number, key: string) =>
+      usageHold(hire, [week(percent)], NOW, false, key);
+    assert.equal(held(99, "ci-actions"), null);
+    assert.ok(held(100, "ci-actions"));
+    // An agent typing the hiring test's label, with the key agents hold, is still refused.
+    assert.ok(held(30, "ai-employee-dev"));
   }
   for (const other of [
     "dev/ci-recording-smoke@1",
     "dev/ci-hire-in-browser-copy@1",
     "dev/laptop/ci-hire-in-browser@1",
   ])
-    assert.ok(usageHold(other, [week(30)], NOW));
+    assert.ok(usageHold(other, [week(30)], NOW, false, "ci-actions"));
 });

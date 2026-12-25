@@ -313,6 +313,7 @@ export class GoGuard {
   held(
     caller: string | undefined,
     accounts: AccountUsage[],
+    keyName: string,
   ): {
     message: string;
     retryAt: string;
@@ -328,7 +329,7 @@ export class GoGuard {
       go?.["past-hold"] === true &&
       Date.parse(go.until) > this.now() &&
       (this.used.get(go.agent) ?? 0) < go.cap;
-    const hold = usageHold(caller, accounts, this.now(), pastHold);
+    const hold = usageHold(caller, accounts, this.now(), pastHold, keyName);
     if (!hold) return null;
     this.limitReached(
       `five-hour-hold:${hold.line}:${hold.until}`,

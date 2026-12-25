@@ -721,6 +721,7 @@ export function createServer(
     const refusal = goGuard.held(
       callerTag(req.headers["x-relay-caller"]),
       codex?.manager.getStatuses() ?? [],
+      (res.locals.keyEntry as ApiKeyEntry).name,
     );
     if (!refusal) return next();
     // Anyone but a test gets what a full account answers, a 429, so the app moves to its backup provider.

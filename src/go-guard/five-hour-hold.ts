@@ -10,7 +10,11 @@ export const CI_HOLD_AT_PERCENT = 95;
  * the week is used, whoever used it. Every other caller stops there too, production labels and unlabelled calls included.
  */
 export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
-/** The browser hiring test, which may use the whole week (Victor, Dec 24); its label is its CI job and run. */
+/**
+ * The browser hiring test may use the whole week (Victor, Dec 24). It is known by its CI job's label sent with the
+ * key only GitHub's checks hold: a label alone is something any holder of a relay key can type.
+ */
+const CI_KEY_NAME = "ci-actions";
 const HIRE_TEST = /^dev\/ci-hire-in-browser@\d+[:/]/;
 
 /** Victor's own organization, the only caller that goes past his weekly line. */
@@ -73,13 +77,13 @@ export function usageHold(
   accounts: AccountUsage[],
   now: number,
   pastHold = false,
+  keyName = "",
 ): { until: string; message: string; line: number } | null {
   if (caller?.split("/").includes(VICTOR_ORG) || accounts.length === 0)
     return null;
   const test = caller?.startsWith("dev/") ?? false;
-  const weeklyLine = HIRE_TEST.test(caller ?? "")
-    ? 100
-    : TEST_HOLD_AT_WEEKLY_PERCENT;
+  const hireTest = keyName === CI_KEY_NAME && HIRE_TEST.test(caller ?? "");
+  const weeklyLine = hireTest ? 100 : TEST_HOLD_AT_WEEKLY_PERCENT;
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
   const ci = test && (pastHold || isCiCaller(caller!));
   // Everyone else has no 5-hour line, only the weekly one.
