@@ -294,3 +294,37 @@ test("the hiring test runs while the week has any room; other CI jobs stop at 30
   ])
     assert.ok(usageHold(other, [week(30)], NOW, false, "ci-actions"));
 });
+
+test("the hiring test's key alerts on a long run, a call outside a run and a heavy day, and refuses nothing", () => {
+  const notices: { limit: string; cap: number }[] = [];
+  const guard = new GoGuard(
+    {
+      enabled: true,
+      "guarded-keys": [],
+      "go-aheads": [],
+      standing: [],
+    } as unknown as ConstructorParameters<typeof GoGuard>[0],
+    { now: () => NOW, onLimit: (n) => notices.push(n) },
+  );
+  const run = (id: number) => `dev/ci-hire-in-browser@${id}/go:ci-hire`;
+  for (let i = 0; i < 40; i++) guard.seenCiKey(run(1));
+  assert.equal(notices.length, 0);
+  guard.seenCiKey(run(1));
+  guard.seenCiKey(run(1));
+  assert.deepEqual(
+    notices.map((n) => n.cap),
+    [40],
+  );
+  guard.seenCiKey("dev/laptop");
+  guard.seenCiKey(undefined);
+  assert.deepEqual(
+    notices.map((n) => n.cap),
+    [40, 0],
+  );
+  for (let i = 2; i < 40; i++)
+    for (let j = 0; j < 10; j++) guard.seenCiKey(run(i));
+  assert.deepEqual(
+    notices.map((n) => n.cap),
+    [40, 0, 400],
+  );
+});

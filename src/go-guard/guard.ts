@@ -39,8 +39,13 @@ import {
   CI_HOLD_AT_PERCENT,
   TEST_HOLD_AT_WEEKLY_PERCENT,
   AccountUsage,
+  hireTestRun,
   usageHold,
 } from "./five-hour-hold";
+
+/** A hiring test makes 9 to 14 calls (Dec 24); a day of them measured far below this. Past either, look. */
+export const CI_KEY_RUN_CALLS = 40;
+export const CI_KEY_DAILY_CALLS = 400;
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
@@ -49,7 +54,8 @@ export interface LimitNotice {
     | "standing-weekly"
     | "agent-daily"
     | "agents-daily-total"
-    | "five-hour-hold";
+    | "five-hour-hold"
+    | "ci-key";
   /** The agent label or standing entry name the limit belongs to. */
   who: string;
   cap: number;
@@ -66,6 +72,10 @@ export function limitAlertName(n: LimitNotice): string {
 /** One plain line for the alert, naming who and which limit, with no one to ask. */
 export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
+    case "ci-key":
+      return n.cap
+        ? `The hiring test's key on the shared relay passed ${n.cap} calls: check who is using it.`
+        : "The hiring test's key on the shared relay was used outside a hiring test run: check who is using it.";
     case "five-hour-hold":
       return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
     case "go-ahead":
@@ -304,6 +314,48 @@ export class GoGuard {
 
   get enabled(): boolean {
     return this.config.enabled;
+  }
+
+  /** Calls seen with the hiring test's key: per run, and in all for the day. Kept in memory only. */
+  private ciKey = { day: "", total: 0, runs: new Map<string, number>() };
+
+  /**
+   * Watches the hiring test's key, which may use the whole week (#20615). Never refuses a call. Alerts once when one
+   * run makes far more calls than a hiring test needs (9 to 14 measured), when the key is used outside a hiring
+   * test run, or when a day's total is far above the busiest measured one.
+   */
+  seenCiKey(caller: string | undefined): void {
+    const day = new Date(this.now()).toISOString().slice(0, 10);
+    if (this.ciKey.day !== day) this.ciKey = { day, total: 0, runs: new Map() };
+    const warn = (id: string, message: string, cap: number) =>
+      this.limitReached(`ci-key:${day}:${id}`, message, {
+        limit: "ci-key",
+        who: "the hiring test's key",
+        cap,
+      });
+    if (++this.ciKey.total > CI_KEY_DAILY_CALLS)
+      warn(
+        "day",
+        `The hiring test's key made more than ${CI_KEY_DAILY_CALLS} calls today.`,
+        CI_KEY_DAILY_CALLS,
+      );
+    const run = hireTestRun(caller);
+    if (run === null) {
+      warn(
+        "no-run",
+        "The hiring test's key was used by a call that is not a hiring test run.",
+        0,
+      );
+      return;
+    }
+    const calls = (this.ciKey.runs.get(run) ?? 0) + 1;
+    this.ciKey.runs.set(run, calls);
+    if (calls > CI_KEY_RUN_CALLS)
+      warn(
+        `run:${run}`,
+        `Hiring test run ${run} made more than ${CI_KEY_RUN_CALLS} calls with its key.`,
+        CI_KEY_RUN_CALLS,
+      );
   }
 
   /**
