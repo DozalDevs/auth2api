@@ -170,7 +170,11 @@ test("only Victor's organization passes the weekly line: production, Smoke Test 
       "2099-01-09T00:00:00.000Z",
     );
     assert.equal(usageHold(caller, [account(100)], NOW), null);
+    // A used-up week is the upstream's to refuse, so the app still moves to its backup.
+    assert.equal(usageHold(caller, [week(100)], NOW), null);
+    assert.ok(usageHold(caller, [week(99)], NOW));
   }
+  assert.ok(usageHold(AGENT, [week(100)], NOW), "tests stay held");
 });
 
 test("a past-hold go-ahead passes its agent until its cap, its time and CI's line", () => {
