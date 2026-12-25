@@ -74,7 +74,7 @@ export function limitNoticeText(n: LimitNotice): string {
   switch (n.limit) {
     case "ci-key":
       return n.cap
-        ? `The hiring test's key on the shared relay passed ${n.cap} calls: check who is using it.`
+        ? `The hiring test's key on the shared relay passed ${n.cap} calls (${n.who}): check who is using it.`
         : `The hiring test's key on the shared relay was used outside a hiring test run (${n.who}): check who is using it.`;
     case "five-hour-hold":
       return `The ChatGPT account on the shared relay reached the ${n.cap}% line, so ${n.who} are held until it resets.`;
@@ -361,6 +361,7 @@ export class GoGuard {
         `run:${run}`,
         `Hiring test run ${run} made more than ${CI_KEY_RUN_CALLS} calls with its key.`,
         CI_KEY_RUN_CALLS,
+        `run ${run}`,
       );
   }
 

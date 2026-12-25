@@ -329,15 +329,6 @@ test("the hiring test's key alerts on a long run, a call outside a run and a hea
   );
 });
 
-test("the server counts only the hiring test key's model calls", async () => {
-  const { createServer } = await import("../src/server");
-  assert.ok(createServer);
-  const source = await import("node:fs").then((fs) =>
-    fs.readFileSync("src/server.ts", "utf8"),
-  );
-  assert.match(source, /req\.method === "POST" && entry\.name === CI_KEY_NAME/);
-});
-
 test("the server watches the hiring test key's model calls and no other key's", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auth2api-cikey-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
