@@ -233,3 +233,15 @@ test("only the exact organization label is Victor's", () => {
   assert.equal(usageHold(org, [half], NOW), null);
   assert.ok(usageHold(`${org}-copy`, [half], NOW));
 });
+
+test("a full account does not switch the hold off for the others", () => {
+  const week = (percent: number) => ({
+    ...account(0),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  });
+  const caller =
+    "prod/ai-employees-oregon/org:00000000-0000-0000-0000-000000000005";
+  assert.ok(usageHold(caller, [week(100), week(50)], NOW));
+  assert.equal(usageHold(caller, [week(100), week(10)], NOW), null);
+});

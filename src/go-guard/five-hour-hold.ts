@@ -84,12 +84,13 @@ export function usageHold(
     // A week already used up is left to the upstream's own 429 for anyone but a test: our app answers that by moving to
     // its backup, and stops on a 403. So these callers are held only between the line and a full week, and the hold
     // starts by itself when a new week does.
-    if (!test && (account.weeklyUsedPercent ?? 0) >= 100) return null;
+    if (!test && (account.weeklyUsedPercent ?? 0) >= 100) continue;
     const reset = heldUntil(account, now, line, TEST_HOLD_AT_WEEKLY_PERCENT);
     if (reset === null) return null;
     resets.push(reset);
     weekly &&= (account.weeklyUsedPercent ?? 0) >= TEST_HOLD_AT_WEEKLY_PERCENT;
   }
+  if (!resets.length) return null;
   const until = new Date(Math.min(...resets)).toISOString();
   if (weekly)
     return {
