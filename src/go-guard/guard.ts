@@ -35,7 +35,12 @@
  */
 
 import fs from "fs";
-import { CI_HOLD_AT_PERCENT, AccountUsage, usageHold } from "./five-hour-hold";
+import {
+  CI_HOLD_AT_PERCENT,
+  TEST_HOLD_AT_WEEKLY_PERCENT,
+  AccountUsage,
+  usageHold,
+} from "./five-hour-hold";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
@@ -324,7 +329,12 @@ export class GoGuard {
       hold.message,
       {
         limit: "five-hour-hold",
-        who: hold.line === CI_HOLD_AT_PERCENT ? "CI jobs" : "agent tests",
+        who:
+          hold.line === CI_HOLD_AT_PERCENT
+            ? "CI jobs"
+            : hold.line === TEST_HOLD_AT_WEEKLY_PERCENT
+              ? "everyone but Victor's organization"
+              : "agent tests",
         cap: hold.line,
       },
     );

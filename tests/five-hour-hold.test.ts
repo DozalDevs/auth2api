@@ -137,34 +137,38 @@ test("held test callers raise one alert per limit period", () => {
   assert.deepEqual(alerts, ["five-hour-hold", "five-hour-hold"]);
 });
 
-test("a nearly spent week holds test callers until the week resets, not the 5 hours", () => {
-  const week = {
-    ...account(10),
-    weeklyUsedPercent: 91,
-    weeklyResetsAt: "2099-01-09T00:00:00Z",
-  };
-  assert.equal(
-    usageHold(AGENT, [week], NOW)?.until,
-    "2099-01-09T00:00:00.000Z",
-  );
-  assert.equal(
-    usageHold(AGENT, [{ ...week, weeklyUsedPercent: 79 }], NOW),
-    null,
-  );
-  assert.equal(usageHold(VICTOR, [week], NOW), null);
+const week = (percent: number) => ({
+  ...account(10),
+  weeklyUsedPercent: percent,
+  weeklyResetsAt: "2099-01-09T00:00:00Z",
 });
 
-test("CI jobs go on over a spent week until their own weekly line", () => {
-  const week = (percent: number) => ({
-    ...account(10),
-    weeklyUsedPercent: percent,
-    weeklyResetsAt: "2099-01-09T00:00:00Z",
-  });
-  assert.equal(usageHold(CI, [week(94)], NOW), null);
-  assert.equal(
-    usageHold(CI, [week(95)], NOW)?.until,
-    "2099-01-09T00:00:00.000Z",
-  );
+test("agents and CI alike stop at 30% of the week, held until the week resets, and are told whose the rest is", () => {
+  for (const caller of [AGENT, CI]) {
+    assert.equal(usageHold(caller, [week(29)], NOW), null);
+    assert.equal(
+      usageHold(caller, [week(30)], NOW)?.message,
+      "The rest of this ChatGPT week is Victor's own: every other use stops at 30% used. The week refills 2099-01-09 00:00 UTC.",
+    );
+  }
+  assert.equal(usageHold(VICTOR, [week(100)], NOW), null);
+});
+
+test("only Victor's organization passes the weekly line: production, Smoke Test and unlabelled calls stop too", () => {
+  const callers = [
+    "prod/ai-employees-oregon:run/org:00000000-0000-0000-0000-000000000005",
+    "prod/ai-employee-orchestrator-oregon",
+    "production:platform-web-search/",
+    undefined,
+  ];
+  for (const caller of callers) {
+    assert.equal(usageHold(caller, [week(29)], NOW), null);
+    assert.equal(
+      usageHold(caller, [week(30)], NOW)?.until,
+      "2099-01-09T00:00:00.000Z",
+    );
+    assert.equal(usageHold(caller, [account(100)], NOW), null);
+  }
 });
 
 test("a past-hold go-ahead passes its agent until its cap, its time and CI's line", () => {
