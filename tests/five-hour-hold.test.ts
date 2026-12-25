@@ -147,7 +147,7 @@ test("agents and CI alike stop at 30% of the week, held until the week resets, a
     assert.equal(usageHold(caller, [week(29)], NOW), null);
     assert.equal(
       usageHold(caller, [week(30)], NOW)?.message,
-      "The rest of this ChatGPT week is Victor's own: tests stop at 30% used. The week refills 2099-01-09 00:00 UTC.",
+      "The rest of this ChatGPT week is Victor's own: tests stop at 30% used. The test account's week refills Thu, Jan 8, 6:00 PM CT.",
     );
   }
   assert.equal(usageHold(VICTOR, [week(100)], NOW), null);

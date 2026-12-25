@@ -18,6 +18,19 @@ export function isCiCaller(caller: string): boolean {
   return CI_CALLER_PREFIXES.some((prefix) => caller.startsWith(prefix));
 }
 
+/** "Sat, Dec 26, 3:51 PM CT": the time the way Victor reads it. */
+function centralTime(iso: string): string {
+  const time = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+  return `${time} CT`;
+}
+
 export interface AccountUsage {
   fiveHourUsedPercent?: number | null;
   fiveHourResetsAt?: string | null;
@@ -73,7 +86,7 @@ export function usageHold(
     return {
       until,
       line,
-      message: `The rest of this ChatGPT week is Victor's own: tests stop at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The week refills ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`,
+      message: `The rest of this ChatGPT week is Victor's own: tests stop at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
     };
   const full = `The test account is full until ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`;
   return {
