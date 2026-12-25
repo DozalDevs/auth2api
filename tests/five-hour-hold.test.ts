@@ -223,11 +223,13 @@ test("a past-hold go-ahead passes its agent until its cap, its time and CI's lin
 });
 
 test("only the exact organization label is Victor's", () => {
-  assert.ok(
-    usageHold(
-      "prod/ai-employees-oregon/org:4b248aa1-88b8-4742-8ba1-fd670cc9561b-copy",
-      [week(50)],
-      NOW,
-    ),
-  );
+  const half = {
+    ...account(0),
+    weeklyUsedPercent: 50,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  };
+  const org =
+    "prod/ai-employees-oregon/org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
+  assert.equal(usageHold(org, [half], NOW), null);
+  assert.ok(usageHold(`${org}-copy`, [half], NOW));
 });
