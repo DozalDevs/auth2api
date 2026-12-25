@@ -4,14 +4,31 @@
  * hold up pull requests, so they go on to a higher line. Production callers are never refused here.
  */
 export const DEV_HOLD_AT_PERCENT = 70;
-export const DEV_HOLD_AT_WEEKLY_PERCENT = 80;
 export const CI_HOLD_AT_PERCENT = 95;
+/**
+ * Victor keeps 7 of every 10 units of this account's week (Dec 24): agents' tests and CI jobs alike stop once this much of
+ * the week is used, whoever used it. Production callers are not refused here; their use counts.
+ */
+export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
 
 /** The labels only the workflows send: the same prefixes as the relay's two standing CI entries. */
 const CI_CALLER_PREFIXES = ["dev/ci-", "dev/dozaldevs-app@vm"];
 
 export function isCiCaller(caller: string): boolean {
   return CI_CALLER_PREFIXES.some((prefix) => caller.startsWith(prefix));
+}
+
+/** "Sat, Dec 26, 3:51 PM CT": the time the way Victor reads it. */
+function centralTime(iso: string): string {
+  const time = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+  return `${time} CT`;
 }
 
 export interface AccountUsage {
@@ -56,14 +73,21 @@ export function usageHold(
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
   const ci = pastHold || isCiCaller(caller);
   const line = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
-  const weeklyLine = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_WEEKLY_PERCENT;
   const resets: number[] = [];
+  let weekly = true;
   for (const account of accounts) {
-    const reset = heldUntil(account, now, line, weeklyLine);
+    const reset = heldUntil(account, now, line, TEST_HOLD_AT_WEEKLY_PERCENT);
     if (reset === null) return null;
     resets.push(reset);
+    weekly &&= (account.weeklyUsedPercent ?? 0) >= TEST_HOLD_AT_WEEKLY_PERCENT;
   }
   const until = new Date(Math.min(...resets)).toISOString();
+  if (weekly)
+    return {
+      until,
+      line,
+      message: `The rest of this ChatGPT week is Victor's own: tests stop at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
+    };
   const full = `The test account is full until ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`;
   return {
     until,
