@@ -1,15 +1,17 @@
 /**
  * The last part of the ChatGPT account's limits is kept for Victor's organization (#20615): once the account has used
  * this much of its 5-hour or weekly limit, agents' own tests (`dev/...`) are refused until that limit resets. CI jobs
- * hold up pull requests, so they go on to a higher line. Production callers are never refused here.
+ * hold up pull requests, so they go on to a higher line. Other callers are held only by the weekly line below.
  */
 export const DEV_HOLD_AT_PERCENT = 70;
 export const CI_HOLD_AT_PERCENT = 95;
 /**
  * Victor keeps 7 of every 10 units of this account's week (Dec 24): agents' tests and CI jobs alike stop once this much of
- * the week is used, whoever used it. Production callers are not refused here; their use counts.
+ * the week is used, whoever used it. Every other caller stops there too, production labels and unlabelled calls included.
  */
 export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
+/** Victor's own organization, the only caller that goes past his weekly line. */
+const VICTOR_ORG = "org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
 
 /** The labels only the workflows send: the same prefixes as the relay's two standing CI entries. */
 const CI_CALLER_PREFIXES = ["dev/ci-", "dev/dozaldevs-app@vm"];
@@ -69,10 +71,12 @@ export function usageHold(
   now: number,
   pastHold = false,
 ): { until: string; message: string; line: number } | null {
-  if (!caller?.startsWith("dev/") || accounts.length === 0) return null;
+  if (caller?.includes(VICTOR_ORG) || accounts.length === 0) return null;
+  const test = caller?.startsWith("dev/") ?? false;
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
-  const ci = pastHold || isCiCaller(caller);
-  const line = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
+  const ci = test && (pastHold || isCiCaller(caller!));
+  // Everyone else has no 5-hour line, only the weekly one.
+  const line = !test ? Infinity : ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
   const resets: number[] = [];
   let weekly = true;
   for (const account of accounts) {
@@ -85,8 +89,8 @@ export function usageHold(
   if (weekly)
     return {
       until,
-      line,
-      message: `The rest of this ChatGPT week is Victor's own: tests stop at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
+      line: TEST_HOLD_AT_WEEKLY_PERCENT,
+      message: `The rest of this ChatGPT week is Victor's own: every other use stops at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
     };
   const full = `The test account is full until ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`;
   return {
