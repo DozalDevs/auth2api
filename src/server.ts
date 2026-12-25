@@ -64,6 +64,7 @@ import {
   limitNoticeText,
   limitAlertName,
 } from "./go-guard/guard";
+import { CI_KEY_NAME } from "./go-guard/five-hour-hold";
 import { testContactRefusal } from "./go-guard/contact-check";
 import {
   LoginThrottle,
@@ -750,6 +751,14 @@ export function createServer(
     res.status(verdict.status).json({
       error: { message: verdict.message, type: "go_ahead_required" },
     });
+  });
+
+  // The hiring test's key is watched, not limited; see seenCiKey.
+  app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {
+    const entry = res.locals.keyEntry as ApiKeyEntry;
+    if (req.method === "POST" && entry.name === CI_KEY_NAME)
+      goGuard?.seenCiKey(callerTag(req.headers["x-relay-caller"]));
+    next();
   });
 
   // Test runs (a `/go:` caller label) must send masked customer data; see go-guard/contact-check.ts.
