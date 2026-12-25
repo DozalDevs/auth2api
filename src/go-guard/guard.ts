@@ -35,7 +35,12 @@
  */
 
 import fs from "fs";
-import { CI_HOLD_AT_PERCENT, AccountUsage, usageHold } from "./five-hour-hold";
+import {
+  CI_HOLD_AT_PERCENT,
+  TEST_HOLD_AT_WEEKLY_PERCENT,
+  AccountUsage,
+  usageHold,
+} from "./five-hour-hold";
 
 /** Which limit refused a call, for the operator's alert. Carries no "who to ask": that is for the refused caller. */
 export interface LimitNotice {
@@ -302,13 +307,20 @@ export class GoGuard {
   }
 
   /**
-   * The refusal for a test caller while one of the account's limits is nearly used (see five-hour-hold.ts), or
+   * The refusal for a held caller while one of the account's limits is nearly used (see five-hour-hold.ts), or
    * null. Raises one alert per limit period.
    */
   held(
     caller: string | undefined,
     accounts: AccountUsage[],
-  ): { message: string; retryAt: string; retryAfterSeconds: number } | null {
+    keyName: string,
+  ): {
+    message: string;
+    retryAt: string;
+    retryAfterSeconds: number;
+    /** Which rule refused: the owner's share of the week, or the account's limits nearly used. Our CI reads it. */
+    heldFor: "weekly_share" | "account_limit";
+  } | null {
     const agent = goAgentOf(caller);
     const go = agent
       ? this.config["go-aheads"].find((g) => g.agent === agent)
@@ -317,19 +329,28 @@ export class GoGuard {
       go?.["past-hold"] === true &&
       Date.parse(go.until) > this.now() &&
       (this.used.get(go.agent) ?? 0) < go.cap;
-    const hold = usageHold(caller, accounts, this.now(), pastHold);
+    const hold = usageHold(caller, accounts, this.now(), pastHold, keyName);
     if (!hold) return null;
     this.limitReached(
       `five-hour-hold:${hold.line}:${hold.until}`,
       hold.message,
       {
         limit: "five-hour-hold",
-        who: hold.line === CI_HOLD_AT_PERCENT ? "CI jobs" : "agent tests",
+        who:
+          hold.line === CI_HOLD_AT_PERCENT
+            ? "CI jobs"
+            : caller?.startsWith("dev/")
+              ? "agent tests"
+              : "everyone but Victor's organization",
         cap: hold.line,
       },
     );
     return {
       message: hold.message,
+      heldFor:
+        hold.line === TEST_HOLD_AT_WEEKLY_PERCENT
+          ? "weekly_share"
+          : "account_limit",
       retryAt: hold.until,
       retryAfterSeconds: Math.ceil(
         (Date.parse(hold.until) - this.now()) / 1000,

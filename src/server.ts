@@ -710,9 +710,10 @@ export function createServer(
   app.use(["/v1", "/codex", "/backend-api/codex"], statsFinishMiddleware);
   app.use("/v1/images", defaultImageModel(catalog));
 
-  // The rest of the account's 5-hour or weekly limit is kept from test callers; see go-guard/five-hour-hold.ts.
-  // Before the go-ahead guard, so a refused call is not counted against anyone's cap. A 403, which our
-  // app neither retries nor moves to another provider; Retry-After and retry_at say when the hold ends.
+  // Tests are held at the account's 5-hour and weekly lines, and every caller but Victor's organization at the weekly
+  // one; see go-guard/five-hour-hold.ts.
+  // Before the go-ahead guard, so a refused call is not counted against anyone's cap. A test gets a 403, which our
+  // app neither retries nor moves to another provider, with Retry-After; retry_at says when the hold ends.
   app.use(["/v1", "/codex", "/backend-api/codex"], (req, res, next) => {
     if (req.method !== "POST" || !goGuard?.enabled) return next();
     if (isGoModel(req.body?.model)) return next();
@@ -720,13 +721,17 @@ export function createServer(
     const refusal = goGuard.held(
       callerTag(req.headers["x-relay-caller"]),
       codex?.manager.getStatuses() ?? [],
+      (res.locals.keyEntry as ApiKeyEntry).name,
     );
     if (!refusal) return next();
-    res.set("Retry-After", String(refusal.retryAfterSeconds));
-    res.status(403).json({
+    // Anyone but a test gets what a full account answers, a 429, so the app moves to its backup provider.
+    const test = callerTag(req.headers["x-relay-caller"])?.startsWith("dev/");
+    if (test) res.set("Retry-After", String(refusal.retryAfterSeconds));
+    res.status(test ? 403 : 429).json({
       error: {
         message: refusal.message,
         type: "relay_held",
+        held_for: refusal.heldFor,
         retry_at: refusal.retryAt,
       },
     });

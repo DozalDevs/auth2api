@@ -119,6 +119,21 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   assert.ok(held.retryAfter > 3500 && held.retryAfter <= 3600);
   assert.match(held.body, /test account is full until/);
   assert.ok(Date.parse(JSON.parse(held.body).error.retry_at) > Date.now());
+  // A test held below the weekly share is told apart from the share itself; our CI reads this field.
+  assert.equal(JSON.parse(held.body).error.held_for, "account_limit");
+  // Past the weekly line a caller that is not a test gets what a full account answers, so the app moves to backup.
+  manager.getStatuses = () => [
+    {
+      weeklyUsedPercent: 30,
+      weeklyResetsAt: new Date(Date.now() + 3600_000).toISOString(),
+    } as ReturnType<typeof manager.getStatuses>[number],
+  ];
+  const smoke = await call(
+    "prod/ai-employees-oregon/org:00000000-0000-0000-0000-000000000005",
+  );
+  assert.equal(smoke.status, 429);
+  assert.equal(smoke.retryAfter, 0);
+  assert.equal((await call(AGENT)).status, 403);
   // Past the hold it reaches the model route, which has no account to answer with here.
   const through = await call(VICTOR);
   assert.equal(through.status, 503);
@@ -147,10 +162,34 @@ test("agents and CI alike stop at 30% of the week, held until the week resets, a
     assert.equal(usageHold(caller, [week(29)], NOW), null);
     assert.equal(
       usageHold(caller, [week(30)], NOW)?.message,
-      "The rest of this ChatGPT week is Victor's own: tests stop at 30% used. The test account's week refills Thu, Jan 8, 6:00 PM CT.",
+      "The rest of this ChatGPT week is Victor's own: every other use stops at 30% used. The test account's week refills Thu, Jan 8, 6:00 PM CT.",
     );
   }
   assert.equal(usageHold(VICTOR, [week(100)], NOW), null);
+});
+
+test("only Victor's organization passes the weekly line: production, Smoke Test and unlabelled calls stop too", () => {
+  const week = (percent: number) => ({
+    ...account(10),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-09T00:00:00Z",
+  });
+  for (const caller of [
+    "prod/ai-employees-oregon:run/org:00000000-0000-0000-0000-000000000005",
+    "prod/ai-employee-orchestrator-oregon",
+    undefined,
+  ]) {
+    assert.equal(usageHold(caller, [week(29)], NOW), null);
+    assert.equal(
+      usageHold(caller, [week(30)], NOW)?.until,
+      "2099-01-09T00:00:00.000Z",
+    );
+    assert.equal(usageHold(caller, [account(100)], NOW), null);
+    // A used-up week is the upstream's to refuse, so the app still moves to its backup.
+    assert.equal(usageHold(caller, [week(100)], NOW), null);
+    assert.ok(usageHold(caller, [week(99)], NOW));
+  }
+  assert.ok(usageHold(AGENT, [week(100)], NOW), "tests stay held");
 });
 
 test("a past-hold go-ahead passes its agent until its cap, its time and CI's line", () => {
@@ -196,4 +235,62 @@ test("a past-hold go-ahead passes its agent until its cap, its time and CI's lin
   assert.equal(guard.held(rec, [account(94)]), null);
   now = Date.parse("2099-01-07T13:00:00Z");
   assert.ok(guard.held(rec, [account(94)]), "ends at its time");
+});
+
+test("only the exact organization label is Victor's", () => {
+  const half = {
+    ...account(0),
+    weeklyUsedPercent: 50,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  };
+  const org =
+    "prod/ai-employees-oregon/org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
+  assert.equal(usageHold(org, [half], NOW), null);
+  assert.ok(usageHold(`${org}-copy`, [half], NOW));
+});
+
+test("a full account does not switch the hold off for the others", () => {
+  const week = (percent: number) => ({
+    ...account(0),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  });
+  const caller =
+    "prod/ai-employees-oregon/org:00000000-0000-0000-0000-000000000005";
+  assert.ok(usageHold(caller, [week(100), week(50)], NOW));
+  assert.equal(usageHold(caller, [week(100), week(10)], NOW), null);
+});
+
+test("the weekly refusal is the owner's share", () => {
+  const week = {
+    ...account(0),
+    weeklyUsedPercent: 30,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  };
+  assert.equal(usageHold("dev/laptop", [week], NOW)?.line, 30);
+});
+
+test("the hiring test runs while the week has any room; other CI jobs stop at 30%", () => {
+  const week = (percent: number) => ({
+    ...account(0),
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-10T12:00:00Z",
+  });
+  for (const hire of [
+    "dev/ci-hire-in-browser@51712954763/go:ci-hire",
+    "dev/ci-hire-in-browser@51712954763:run/org:00000000-0000-0000-0000-000000000005",
+  ]) {
+    const held = (percent: number, key: string) =>
+      usageHold(hire, [week(percent)], NOW, false, key);
+    assert.equal(held(99, "ci-actions"), null);
+    assert.ok(held(100, "ci-actions"));
+    // An agent typing the hiring test's label, with the key agents hold, is still refused.
+    assert.ok(held(30, "ai-employee-dev"));
+  }
+  for (const other of [
+    "dev/ci-recording-smoke@1",
+    "dev/ci-hire-in-browser-copy@1",
+    "dev/laptop/ci-hire-in-browser@1",
+  ])
+    assert.ok(usageHold(other, [week(30)], NOW, false, "ci-actions"));
 });

@@ -1,15 +1,24 @@
 /**
  * The last part of the ChatGPT account's limits is kept for Victor's organization (#20615): once the account has used
  * this much of its 5-hour or weekly limit, agents' own tests (`dev/...`) are refused until that limit resets. CI jobs
- * hold up pull requests, so they go on to a higher line. Production callers are never refused here.
+ * hold up pull requests, so they go on to a higher line. Other callers are held only by the weekly line below.
  */
 export const DEV_HOLD_AT_PERCENT = 70;
 export const CI_HOLD_AT_PERCENT = 95;
 /**
  * Victor keeps 7 of every 10 units of this account's week (Dec 24): agents' tests and CI jobs alike stop once this much of
- * the week is used, whoever used it. Production callers are not refused here; their use counts.
+ * the week is used, whoever used it. Every other caller stops there too, production labels and unlabelled calls included.
  */
 export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
+/**
+ * The browser hiring test may use the whole week (Victor, Dec 24). It is known by its CI job's label sent with the
+ * key only GitHub's checks hold: a label alone is something any holder of a relay key can type.
+ */
+const CI_KEY_NAME = "ci-actions";
+const HIRE_TEST = /^dev\/ci-hire-in-browser@\d+[:/]/;
+
+/** Victor's own organization, the only caller that goes past his weekly line. */
+const VICTOR_ORG = "org:4b248aa1-88b8-4742-8ba1-fd670cc9561b";
 
 /** The labels only the workflows send: the same prefixes as the relay's two standing CI entries. */
 const CI_CALLER_PREFIXES = ["dev/ci-", "dev/dozaldevs-app@vm"];
@@ -68,25 +77,35 @@ export function usageHold(
   accounts: AccountUsage[],
   now: number,
   pastHold = false,
+  keyName = "",
 ): { until: string; message: string; line: number } | null {
-  if (!caller?.startsWith("dev/") || accounts.length === 0) return null;
+  if (caller?.split("/").includes(VICTOR_ORG) || accounts.length === 0)
+    return null;
+  const test = caller?.startsWith("dev/") ?? false;
+  const hireTest = keyName === CI_KEY_NAME && HIRE_TEST.test(caller ?? "");
+  const weeklyLine = hireTest ? 100 : TEST_HOLD_AT_WEEKLY_PERCENT;
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
-  const ci = pastHold || isCiCaller(caller);
-  const line = ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
+  const ci = test && (pastHold || isCiCaller(caller!));
+  // Everyone else has no 5-hour line, only the weekly one.
+  const line = !test ? Infinity : ci ? CI_HOLD_AT_PERCENT : DEV_HOLD_AT_PERCENT;
   const resets: number[] = [];
   let weekly = true;
   for (const account of accounts) {
-    const reset = heldUntil(account, now, line, TEST_HOLD_AT_WEEKLY_PERCENT);
+    // A week already used up is left to the upstream's own 429 for anyone but a test. Between the line and a full week
+    // they get a 429 from here (server.ts), so our app moves to its backup as it does on a full account.
+    if (!test && (account.weeklyUsedPercent ?? 0) >= 100) continue;
+    const reset = heldUntil(account, now, line, weeklyLine);
     if (reset === null) return null;
     resets.push(reset);
-    weekly &&= (account.weeklyUsedPercent ?? 0) >= TEST_HOLD_AT_WEEKLY_PERCENT;
+    weekly &&= (account.weeklyUsedPercent ?? 0) >= weeklyLine;
   }
+  if (!resets.length) return null;
   const until = new Date(Math.min(...resets)).toISOString();
-  if (weekly)
+  if (weekly && weeklyLine === TEST_HOLD_AT_WEEKLY_PERCENT)
     return {
       until,
-      line,
-      message: `The rest of this ChatGPT week is Victor's own: tests stop at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
+      line: TEST_HOLD_AT_WEEKLY_PERCENT,
+      message: `The rest of this ChatGPT week is Victor's own: every other use stops at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
     };
   const full = `The test account is full until ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`;
   return {
