@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# STOP: this restarts the test relay. While the relay sits in Fly's ord region,
+# run it only on the overseer's word (see AGENTS.md).
 # Creates or replaces the hiring test's own key ("ci-actions") on the test relay and puts it in GitHub Actions.
 # The key is held in memory only: never printed, never written to this computer. Run it again to replace the key.
 # The relay reads the new key when its machine next starts, which this script does at the end.
