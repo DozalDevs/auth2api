@@ -11,10 +11,7 @@ import { Config, loadConfig } from "../src/config";
 import { buildRegistry } from "../src/providers/registry";
 import { createServer } from "../src/server";
 
-import {
-  RAISED_WEEKLY_UNTIL,
-  usageHold,
-} from "../src/go-guard/five-hour-hold";
+import { RAISED_WEEKLY_UNTIL, usageHold } from "../src/go-guard/five-hour-hold";
 import {
   GoGuard,
   validateGoAhead,
