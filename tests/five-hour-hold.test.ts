@@ -11,7 +11,10 @@ import { Config, loadConfig } from "../src/config";
 import { buildRegistry } from "../src/providers/registry";
 import { createServer } from "../src/server";
 
-import { usageHold } from "../src/go-guard/five-hour-hold";
+import {
+  RAISED_WEEKLY_UNTIL,
+  usageHold,
+} from "../src/go-guard/five-hour-hold";
 import {
   GoGuard,
   validateGoAhead,
@@ -124,7 +127,7 @@ test("the relay refuses a test caller on a full account and lets Victor's organi
   // Past the weekly line a caller that is not a test gets what a full account answers, so the app moves to backup.
   manager.getStatuses = () => [
     {
-      weeklyUsedPercent: 30,
+      weeklyUsedPercent: 65,
       weeklyResetsAt: new Date(Date.now() + 3600_000).toISOString(),
     } as ReturnType<typeof manager.getStatuses>[number],
   ];
@@ -393,4 +396,24 @@ test("the server watches the hiring test key's model calls and no other key's", 
   assert.equal(warned(), 0);
   await call("ci-actions");
   assert.equal(warned(), 1);
+});
+
+test("until the week of Jan 5 refills the weekly line is 65%, and 30% again from that instant", () => {
+  const week = (percent: number) => ({
+    weeklyUsedPercent: percent,
+    weeklyResetsAt: "2099-01-09T00:00:00Z",
+  });
+  const smoke = "prod/ai-employees-oregon:run/org:smoke";
+  const before = RAISED_WEEKLY_UNTIL - 1;
+  for (const caller of [AGENT, CI, smoke]) {
+    assert.equal(usageHold(caller, [week(64)], before), null);
+    assert.match(
+      usageHold(caller, [week(65)], before)?.message ?? "",
+      /stops at 65% used/,
+    );
+    assert.match(
+      usageHold(caller, [week(30)], RAISED_WEEKLY_UNTIL)?.message ?? "",
+      /stops at 30% used/,
+    );
+  }
 });

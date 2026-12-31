@@ -11,6 +11,18 @@ export const CI_HOLD_AT_PERCENT = 95;
  */
 export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
 /**
+ * For one week only (Victor, Dec 30): releases' own tests would have stopped at 30%, so the line is higher until that
+ * week refills (Tue Jan 5, 7:41 PM CT), and is 30% again from then on with nothing to do.
+ */
+export const RAISED_WEEKLY_PERCENT = 65;
+export const RAISED_WEEKLY_UNTIL = Date.parse("2027-01-06T01:41:00Z");
+
+export function weeklyShareLine(now: number): number {
+  return now < RAISED_WEEKLY_UNTIL
+    ? RAISED_WEEKLY_PERCENT
+    : TEST_HOLD_AT_WEEKLY_PERCENT;
+}
+/**
  * The browser hiring test may use the whole week (Victor, Dec 24). It is known by its CI job's label sent with the
  * key only GitHub's checks hold: a label alone is something any holder of a relay key can type.
  */
@@ -88,7 +100,8 @@ export function usageHold(
     return null;
   const test = caller?.startsWith("dev/") ?? false;
   const hireTest = keyName === CI_KEY_NAME && HIRE_TEST.test(caller ?? "");
-  const weeklyLine = hireTest ? 100 : TEST_HOLD_AT_WEEKLY_PERCENT;
+  const share = weeklyShareLine(now);
+  const weeklyLine = hireTest ? 100 : share;
   // A live past-hold go-ahead lets its agent go as far as CI does, never further.
   const ci = test && (pastHold || isCiCaller(caller!));
   // Everyone else has no 5-hour line, only the weekly one.
@@ -106,11 +119,11 @@ export function usageHold(
   }
   if (!resets.length) return null;
   const until = new Date(Math.min(...resets)).toISOString();
-  if (weekly && weeklyLine === TEST_HOLD_AT_WEEKLY_PERCENT)
+  if (weekly && weeklyLine === share)
     return {
       until,
-      line: TEST_HOLD_AT_WEEKLY_PERCENT,
-      message: `The rest of this ChatGPT week is Victor's own: every other use stops at ${TEST_HOLD_AT_WEEKLY_PERCENT}% used. The test account's week refills ${centralTime(until)}.`,
+      line: share,
+      message: `The rest of this ChatGPT week is Victor's own: every other use stops at ${share}% used. The test account's week refills ${centralTime(until)}.`,
     };
   const full = `The test account is full until ${until.slice(0, 10)} ${until.slice(11, 16)} UTC.`;
   return {

@@ -37,7 +37,7 @@
 import fs from "fs";
 import {
   CI_HOLD_AT_PERCENT,
-  TEST_HOLD_AT_WEEKLY_PERCENT,
+  weeklyShareLine,
   AccountUsage,
   hireTestRun,
   usageHold,
@@ -408,7 +408,7 @@ export class GoGuard {
     return {
       message: hold.message,
       heldFor:
-        hold.line === TEST_HOLD_AT_WEEKLY_PERCENT
+        hold.line === weeklyShareLine(this.now())
           ? "weekly_share"
           : "account_limit",
       retryAt: hold.until,
