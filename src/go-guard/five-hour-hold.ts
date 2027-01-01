@@ -15,6 +15,11 @@ export const TEST_HOLD_AT_WEEKLY_PERCENT = 30;
  * key only GitHub's checks hold: a label alone is something any holder of a relay key can type.
  */
 export const CI_KEY_NAME = "ci-actions";
+/**
+ * The key our app holds for customers' calls when their own ChatGPT account cannot serve them (Victor, Dec 31: this
+ * account is its backup). It passes the weekly line; the app uses it for nothing else, and removing the key ends it.
+ */
+export const CUSTOMER_BACKUP_KEY_NAME = "customer-backup";
 const HIRE_TEST = /^dev\/ci-hire-in-browser@(\d+)[:/]/;
 
 /** The hiring test's run number in a caller label, or null when the label is not a hiring test's. */
@@ -84,6 +89,7 @@ export function usageHold(
   pastHold = false,
   keyName = "",
 ): { until: string; message: string; line: number } | null {
+  if (keyName === CUSTOMER_BACKUP_KEY_NAME) return null;
   if (caller?.split("/").includes(VICTOR_ORG) || accounts.length === 0)
     return null;
   const test = caller?.startsWith("dev/") ?? false;

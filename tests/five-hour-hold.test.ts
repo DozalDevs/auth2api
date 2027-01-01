@@ -394,3 +394,10 @@ test("the server watches the hiring test key's model calls and no other key's", 
   await call("ci-actions");
   assert.equal(warned(), 1);
 });
+
+test("the customer backup key passes the weekly line, and only that key", () => {
+  const full = [{ ...account(0), weeklyUsedPercent: 35, weeklyResetsAt: "2099-01-10T12:00:00Z" }];
+  assert.equal(usageHold(undefined, full, NOW, false, "customer-backup"), null);
+  assert.ok(usageHold(undefined, full, NOW, false, "dev"));
+  assert.ok(usageHold("dev/customer-backup@x", full, NOW, false, "ci-actions"));
+});
